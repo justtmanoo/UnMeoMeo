@@ -1,6 +1,6 @@
 <div align="center">
 
-# UnMeoNeo v2
+# UnMeoMeo v2
 
 
 ![UnMeoMeo](https://github.com/justtmanoo/UnMeoMeo/blob/main/261201_12h47m27s_screenshot.png)
@@ -13,7 +13,7 @@
 [![platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey?style=flat-square)](#install)
 [![analysis](https://img.shields.io/badge/analysis-100%25%20static-success?style=flat-square)](#how-it-works)
 
-**Language:** [English](#english) | [Tiếng Việt](#tieng-viet)
+**Language:** [English](#english) | [Tiếng Việt](#vietnamese)
 
 </div>
 
@@ -25,9 +25,7 @@
 
 ## What is it?
 
-**UnMeoNeo v2** (binary: `umeomeo`) takes a Python file that was obfuscated with *pymeomeo* — plain `.py` wrappers, `.pyc`, or raw marshal data — peels off every wrapper layer, and reconstructs readable Python source from the inner code object.
-
-It is a C++ port of the original Python tool and keeps the same engine and output. Everything is **static**: your input is parsed and evaluated symbolically, never executed, and no external process is ever spawned.
+**UnMeoMeo** (binary: `umeomeo`) takes a Python file that was obfuscated with *pymeomeo* — plain `.py` wrappers, `.pyc`, or raw marshal data — peels off every wrapper layer, and reconstructs readable Python source from the inner code object.
 
 ```text
 # UnMeoMeo / Deobfuscate Pymeomeo Tool
@@ -62,7 +60,7 @@ sudo dnf install gcc-c++ make bzip2-devel zlib-devel
 ### Option 1 — `build.sh` (build and install in one step)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/umeomeo.git
+git clone https://github.com/justtmanoo/UnMeoMeo
 cd umeomeo
 ./build.sh
 ```
@@ -89,13 +87,10 @@ Other targets: `make uninstall`, `make clean`.
 
 ## Usage
 
-### Direct mode (scripts, batch jobs)
+### Direct mode
 
 ```bash
-umeomeo obf-target.py                 # writes to ./UnMeoNeo_out/
-umeomeo obf-target.py -o out/         # custom output directory
-umeomeo obf-target.py --out=out/      # same thing
-umeomeo --help                        # prints: umeomeo <input.py> [-o outdir]
+umeomeo
 ```
 
 Output files are named `Mano-<name>.py`; a leading `obf-` and the original extension are stripped, so `obf-target.py` becomes `Mano-target.py`.
@@ -104,7 +99,7 @@ On success it prints the inner code object it found and where it wrote the resul
 
 ```text
 inner code: <module> file=<name> version=3.<minor> nconst=<n> codesize=<n>
-wrote UnMeoNeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
+wrote UnMeoMeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
 ```
 
 | Exit code | Meaning |
@@ -114,7 +109,7 @@ wrote UnMeoNeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
 
 ### Interactive mode
 
-Run `umeomeo` with no arguments. You get a banner and a prompt for the file path (quoted paths are accepted). After each file it asks `More File? (y/N)`. Output goes to `./UnMeoNeo_out/`. Colors are enabled automatically when stdout is a terminal.
+Run `umeomeo` with no arguments. You get a banner and a prompt for the file path (quoted paths are accepted). After each file it asks `More File? (y/N)`. Output goes to `./UnMeoMeo_out/`. Colors are enabled automatically when stdout is a terminal.
 
 ## How it works
 
@@ -126,7 +121,7 @@ flowchart LR
     E --> R["rendereng v2<br/>stack sim + block gen"]
     R --> F["modfilter<br/>junk filter + Python parser check"]
     F --> V{"Valid Python?"}
-    V -- "yes" --> OUT(["UnMeoNeo_out/<br/>Mano-name.py"])
+    V -- "yes" --> OUT(["UnMeoMeo_out/<br/>Mano-name.py"])
     V -- "no" --> G["legacylif<br/>legacy lifter fallback"]
     G --> OUT
 
@@ -162,31 +157,19 @@ flowchart LR
 - **Evidence-based** — every decision comes from the bytecode, not from guessing.
 - **Generic** — works on any pymeomeo file; nothing is hardcoded per sample.
 
-## Known limitations
-
-- Interactive mode needs a real terminal. If stdin is closed or piped (for example `echo | umeomeo`), the prompt loops instead of exiting — use direct mode in scripts.
-- `-o` creates only the last path component; the parent directory must already exist.
-- Only the last positional argument is used as input — process several files with a shell loop:
-  ```bash
-  for f in samples/*.py; do umeomeo "$f" -o out/; done
-  ```
-- The process address space is capped at 8 GiB, and a single bz2 layer is limited to 512 MiB when decompressed.
-
 ## Responsible use
 
-Use UnMeoNeo only on files you own or are explicitly authorized to analyze (your own code, CTFs, authorized security research, malware triage).
+Use UnMeoMeo only on files you own or are explicitly authorized to analyze (your own code, CTFs, authorized security research, malware triage).
 
 ---
 
-<a id="tieng-viet"></a>
+<a id="vietnamese"></a>
 
 # Tiếng Việt
 
 ## Đây là gì?
 
-**UnMeoNeo v2** (binary: `umeomeo`) nhận một file Python bị obfuscate bằng *pymeomeo* — gồm file `.py` dạng wrapper, `.pyc` hoặc dữ liệu marshal thô — bóc toàn bộ các lớp bọc rồi dựng lại source Python đọc được từ code object bên trong.
-
-Đây là bản C++ của tool Python gốc, giữ nguyên engine và output. Mọi thứ đều **tĩnh**: file đầu vào chỉ được parse và đánh giá bằng mô phỏng, không bao giờ được chạy, và không có tiến trình ngoài nào được tạo ra.
+**UnMeoMeo** (binary: `umeomeo`) nhận một file Python bị obfuscate bằng *pymeomeo* — gồm file `.py` dạng wrapper, `.pyc` hoặc dữ liệu marshal thô — bóc toàn bộ các lớp bọc rồi dựng lại source Python đọc được từ code object bên trong.
 
 ```text
 # UnMeoMeo / Deobfuscate Pymeomeo Tool
@@ -221,7 +204,7 @@ sudo dnf install gcc-c++ make bzip2-devel zlib-devel
 ### Cách 1 — `build.sh` (build và cài trong một bước)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/umeomeo.git
+git clone https://github.com/justtmanoo/UnMeoMeo
 cd umeomeo
 ./build.sh
 ```
@@ -241,13 +224,10 @@ Các biến có thể ghi đè: `CXX`, `CXXFLAGS`, `PREFIX`, `BINDIR` (giá tr�
 
 ## Cách sử dụng
 
-### Chế độ trực tiếp (script, xử lý hàng loạt)
+### Chế độ trực tiếp
 
 ```bash
-umeomeo obf-target.py                 # ghi vào ./UnMeoNeo_out/
-umeomeo obf-target.py -o out/         # thư mục output tuỳ chọn
-umeomeo obf-target.py --out=out/      # tương đương
-umeomeo --help                        # in: umeomeo <input.py> [-o outdir]
+umeomeo
 ```
 
 File output đặt tên `Mano-<tên>.py`; tiền tố `obf-` và phần mở rộng gốc được bỏ, nên `obf-target.py` thành `Mano-target.py`.
@@ -256,7 +236,7 @@ Khi thành công, tool in ra code object bên trong và nơi ghi kết quả (gi
 
 ```text
 inner code: <module> file=<name> version=3.<minor> nconst=<n> codesize=<n>
-wrote UnMeoNeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
+wrote UnMeoMeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
 ```
 
 | Exit code | Ý nghĩa |
@@ -266,7 +246,7 @@ wrote UnMeoNeo_out/Mano-target.py (<bytes> bytes, <lines> lines)
 
 ### Chế độ tương tác
 
-Chạy `umeomeo` không tham số. Tool hiện banner và hỏi đường dẫn file (chấp nhận đường dẫn có dấu nháy). Sau mỗi file nó hỏi `More File? (y/N)`. Kết quả ghi vào `./UnMeoNeo_out/`. Màu sắc tự bật khi stdout là terminal.
+Chạy `umeomeo` không tham số. Tool hiện banner và hỏi đường dẫn file (chấp nhận đường dẫn có dấu nháy). Sau mỗi file nó hỏi `More File? (y/N)`. Kết quả ghi vào `./UnMeoMeo_out/`. Màu sắc tự bật khi stdout là terminal.
 
 ## Cách hoạt động
 
@@ -297,16 +277,6 @@ Sơ đồ pipeline nằm ở [phần English](#how-it-works) phía trên. Tóm t
 - **Dựa trên bằng chứng** — mọi quyết định đều xuất phát từ bytecode, không đoán.
 - **Generic** — dùng được với mọi file pymeomeo, không hardcode theo từng file.
 
-## Giới hạn đã biết
-
-- Chế độ tương tác cần terminal thật. Nếu stdin đóng hoặc bị pipe (ví dụ `echo | umeomeo`), vòng nhập sẽ lặp mãi thay vì thoát — hãy dùng chế độ trực tiếp trong script.
-- `-o` chỉ tạo thư mục cuối cùng của đường dẫn; thư mục cha phải tồn tại sẵn.
-- Chỉ tham số vị trí cuối cùng được dùng làm input — muốn xử lý nhiều file hãy dùng vòng lặp shell:
-  ```bash
-  for f in samples/*.py; do umeomeo "$f" -o out/; done
-  ```
-- Không gian địa chỉ của tiến trình bị giới hạn 8 GiB, và mỗi lớp bz2 giải nén tối đa 512 MiB.
-
 ## Sử dụng có trách nhiệm
 
-Chỉ dùng UnMeoNeo với file bạn sở hữu hoặc được phép phân tích rõ ràng (code của chính bạn, CTF, nghiên cứu bảo mật có uỷ quyền, malware triage).
+Chỉ dùng UnMeoMeo với file bạn sở hữu hoặc được phép phân tích rõ ràng (code của chính bạn, CTF, nghiên cứu bảo mật có uỷ quyền, malware triage).

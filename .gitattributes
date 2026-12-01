@@ -1,4 +1,4 @@
-*.cpp linguist-language=C++
-*.hpp linguist-language=C++
-*.h linguist-language=C++
-*.py linguist-detectable=false
+* linguist-detectable=false
+*.cpp linguist-detectable=true linguist-language=C++
+*.hpp linguist-detectable=true linguist-language=C++
+*.h linguist-detectable=true linguist-language=C++

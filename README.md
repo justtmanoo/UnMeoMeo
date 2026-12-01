@@ -1,6 +1,6 @@
 <div align="center">
 
-# UnMeoMeo v2
+# UnMeoMeo
 
 
 ![UnMeoMeo](https://github.com/justtmanoo/UnMeoMeo/blob/main/261201_12h47m27s_screenshot.png)
@@ -41,8 +41,8 @@ Every recovered file starts with that two-line header.
 | 🔓 | **Layer unwrapping** | Raw marshal, `.pyc` (16-byte header), and bytes-literal chains using base85 / base64 / bz2 / zlib (up to 6 layers) |
 | 🧠 | **Bytecode 3.9 – 3.15** | Opcode tables for seven CPython versions, including exception tables and inline caches |
 | 🧮 | **Static evaluator** | Resolves lambda chains, `jian` / `ky` / `chr` payloads and alias environments without running code |
-| 🧩 | **v2 renderer + legacy fallback** | Stack simulation → block generation → line filter; falls back to the legacy lifter if the result is not valid Python |
-| ✅ | **Self-checking output** | v2 output is only accepted if it parses as Python and contains no unresolved markers |
+| 🧩 | ** renderer + legacy fallback** | Stack simulation → block generation → line filter; falls back to the legacy lifter if the result is not valid Python |
+| ✅ | **Self-checking output** |  output is only accepted if it parses as Python and contains no unresolved markers |
 | ⚡ | **Single binary** | ~14,500 lines of C++17, only `libbz2` and `zlib` as dependencies |
 
 ## Install
@@ -118,7 +118,7 @@ flowchart LR
     IN(["Input<br/>.py / .pyc / marshal"]) --> L["marshalcore<br/>unwrap layers + parse marshal"]
     L --> E["evalmini<br/>alias scan + static evaluation"]
     OP["opcodemap<br/>opcodes 3.9-3.15"] -.-> R
-    E --> R["rendereng v2<br/>stack sim + block gen"]
+    E --> R["rendereng <br/>stack sim + block gen"]
     R --> F["modfilter<br/>junk filter + Python parser check"]
     F --> V{"Valid Python?"}
     V -- "yes" --> OUT(["UnMeoMeo_out/<br/>Mano-name.py"])
@@ -145,7 +145,7 @@ flowchart LR
 | `marshalcore/` | File reading, layer unwrapping (base85 / base64 / bz2 / zlib), marshal parsing |
 | `opcodemap/` | Opcode tables for Python 3.9–3.15, instruction decoding, exception tables |
 | `evalmini/` | Static evaluator: lambda chains, `jian` / `ky` / `chr` payloads, alias environment, safe builtins |
-| `rendereng/` | v2 render engine: stack simulation, block generation, decoy removal |
+| `rendereng/` |  render engine: stack simulation, block generation, decoy removal |
 | `modfilter/` | Junk-line filter and a Python lexer/parser used to validate the output |
 | `legacylif/` | Legacy lifter used as a fallback |
 | `entryrun/` | `main`, interactive loop, direct mode, pipeline dispatch |
@@ -185,8 +185,8 @@ Mọi file khôi phục được đều bắt đầu bằng đúng hai dòng hea
 | 🔓 | **Bóc layer** | Marshal thô, `.pyc` (header 16 byte) và chuỗi bytes-literal base85 / base64 / bz2 / zlib (tối đa 6 lớp) |
 | 🧠 | **Bytecode 3.9 – 3.15** | Bảng opcode cho bảy phiên bản CPython, gồm exception table và inline cache |
 | 🧮 | **Static evaluator** | Giải lambda chain, payload `jian` / `ky` / `chr` và alias env mà không chạy code |
-| 🧩 | **Render v2 + legacy dự phòng** | Mô phỏng stack → sinh block → lọc dòng; nếu kết quả không phải Python hợp lệ thì chuyển sang legacy lifter |
-| ✅ | **Tự kiểm tra output** | Output v2 chỉ được nhận khi parse được thành Python và không còn ký hiệu chưa giải |
+| 🧩 | **Render  + legacy dự phòng** | Mô phỏng stack → sinh block → lọc dòng; nếu kết quả không phải Python hợp lệ thì chuyển sang legacy lifter |
+| ✅ | **Tự kiểm tra output** | Output  chỉ được nhận khi parse được thành Python và không còn ký hiệu chưa giải |
 | ⚡ | **Một binary duy nhất** | Khoảng 14.500 dòng C++17, chỉ phụ thuộc `libbz2` và `zlib` |
 
 ## Cài đặt
@@ -265,7 +265,7 @@ Sơ đồ pipeline nằm ở [phần English](#how-it-works) phía trên. Tóm t
 | `marshalcore/` | Đọc file, bóc layer (base85 / base64 / bz2 / zlib), parse marshal |
 | `opcodemap/` | Bảng opcode Python 3.9–3.15, decode chỉ thị, exception table |
 | `evalmini/` | Static evaluator: lambda chain, payload `jian` / `ky` / `chr`, alias env, safe builtins |
-| `rendereng/` | Engine render v2: mô phỏng stack, sinh block, loại decoy |
+| `rendereng/` | Engine render : mô phỏng stack, sinh block, loại decoy |
 | `modfilter/` | Lọc dòng rác, lexer/parser Python dùng để kiểm chứng output |
 | `legacylif/` | Legacy lifter dùng làm fallback |
 | `entryrun/` | `main`, vòng lặp tương tác, chế độ trực tiếp, điều phối pipeline |

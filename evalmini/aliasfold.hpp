@@ -25,7 +25,6 @@ void scanClassAliases(const std::shared_ptr<PyCode>& module, AliasState& st);
 void resolveModuleEnv(const std::shared_ptr<PyCode>& module, AliasState& st);
 
 bool isCjkName(const std::string& s);
-bool isAsciiName(const std::string& s);
 bool looksJunkName(const std::string& s);
 bool isDecodeHolderDef(const std::shared_ptr<PyCode>& c);
 bool hasKyConst(const PyCode& co);

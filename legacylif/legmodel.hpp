@@ -39,8 +39,6 @@ struct LegFn {
 
     explicit LegFn(const std::shared_ptr<PyCode>& c);
     int idx(long long off) const;
-    bool hasIdx(long long off) const;
-    const LegOp* op(long long i) const;
 };
 
 struct LegVal;

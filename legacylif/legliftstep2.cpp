@@ -3,7 +3,6 @@
 #include "../rendereng/rencommon.hpp"
 #include "../evalmini/lambdadecode.hpp"
 #include <algorithm>
-#include <cstring>
 
 namespace unmeo {
 
@@ -254,7 +253,6 @@ long long Lifter::stepTail(int i, int stopI, bool il) {
         const LegOp* nxt = opAt(*ops, i + 1);
         if (nxt && (nxt->opname == "STORE_FAST" || nxt->opname == "STORE_DEREF" || nxt->opname == "STORE_NAME" || nxt->opname == "UNPACK_SEQUENCE")) {
             int endI = o.argval.tag == 2 ? fn->idx(o.argval.i) : -1;
-            int bodyEnd = endI >= 0 ? endI - 1 : i + 2;
             int jb = -1;
             int searchHi = endI >= 0 ? endI : std::min(i + 80, n);
             for (int k = std::min(searchHi, n) - 1; k > i; k--) {
@@ -264,7 +262,6 @@ long long Lifter::stepTail(int i, int stopI, bool il) {
                     if (t == i) { jb = k; break; }
                 }
             }
-            if (jb >= 0) bodyEnd = jb;
             pop();
             pop();
             bool compAcc = it->kind == "list" && it->parts.empty();

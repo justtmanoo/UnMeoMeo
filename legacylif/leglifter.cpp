@@ -2,7 +2,6 @@
 #include "legjunk.hpp"
 #include "../evalmini/lambdadecode.hpp"
 #include <cmath>
-#include <set>
 
 namespace unmeo {
 
@@ -247,9 +246,6 @@ void Lifter::detectLoops() {
         }
     }
 }
-
-int Lifter::findIdx(long long off) const { return fn->idx(off); }
-
 LegValPtr Lifter::pop() {
     if (stack.empty()) return mkConst(Value::none());
     LegValPtr v = stack.back();

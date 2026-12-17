@@ -4,7 +4,6 @@
 #include "lambdadecode.hpp"
 #include "aliasfold.hpp"
 #include <algorithm>
-#include <climits>
 #include <cstring>
 #include <cstdio>
 
@@ -13,6 +12,9 @@ namespace unmeo {
 static const int kMaxDepth = 32;
 static const long kMaxSteps = 200000;
 enum { kTagNull = 13, kTagBound = 14, kTagSlice = 15, kTagFn = 16, kTagIter = 17, kTagJunk = 19 };
+
+static std::string kKy = "309485009821345068724781055";
+static std::string kHuge = "3333333333333333333333333333333333333333333333333333333333242422222222222222222722222233";
 
 EvalEnv::EvalEnv() : local(nullptr), aliases(nullptr), depth(0) {}
 
@@ -106,8 +108,55 @@ void parseSlice(const std::string& s, Value& a, Value& b, Value& c) {
 }
 
 
-static EvalResult evalFail(const EvalResult& res, Frame&, const Ins&) {
-    return res;
+static bool leafSum(const std::shared_ptr<PyCode>& c, bool ky, long long& out, int depth) {
+    if (depth > 8) return false;
+    static const std::string pre = "0xFFFFFFFF/";
+    for (auto& x : decodeInsns(c, c->minor)) {
+        if (x.op != "LOAD_CONST" || x.constval.tag != 5) continue;
+        const std::vector<unsigned char>& b = x.constval.raw;
+        if (b.size() < pre.size() || memcmp(b.data(), pre.data(), pre.size()) != 0) continue;
+        std::string dec = bytesToDecimal(b, pre.size());
+        std::string adj = dec;
+        if (ky) {
+            std::string d = decimalSub(dec, kKy);
+            if (!d.empty() && d[0] != '-') adj = d;
+        }
+        if (decimalGreaterThan(adj, "2147483647")) return false;
+        long long n = 0;
+        for (char ch : adj) n = n * 10 + (ch - '0');
+        out += n;
+    }
+    for (auto& k : c->consts) if (k.isCode() && !leafSum(k.code, ky, out, depth + 1)) return false;
+    return true;
+}
+
+static bool hasRole(const std::shared_ptr<PyCode>& c, const AliasState* al, const char* role, int depth) {
+    if (depth > 8) return false;
+    for (auto& n : c->names) {
+        if (al) {
+            auto it = al->primRoles.find(n);
+            if (it != al->primRoles.end() && it->second == role) return true;
+        }
+    }
+    for (auto& k : c->consts) if (k.isCode() && hasRole(k.code, al, role, depth + 1)) return true;
+    return false;
+}
+
+static void forceThunks(Value& l, Value& r, EvalEnv& env) {
+    Value* pair[2] = {&l, &r};
+    for (int k = 0; k < 2; k++) {
+        Value& v = *pair[k];
+        bool zeroFn = (v.tag == kTagFn && v.code && v.code->argcount == 0) || v.tag == 18;
+        if (zeroFn) {
+            EvalResult sub = callValue(v, {}, env);
+            if (sub.ok && !isJunkValue(sub.val)) v = sub.val;
+            continue;
+        }
+        if (v.tag == kTagFn && v.code) {
+            long long sum = 0;
+            if (leafSum(v.code, hasRole(v.code, env.aliases, "ky", 0), sum, 0) && sum != 0) v = Value::makeInt(sum);
+        }
+    }
 }
 
 EvalResult runFrame(Frame& fr) {
@@ -134,13 +183,13 @@ EvalResult runFrame(Frame& fr) {
         }
         if (op == "SWAP") {
             size_t a = fr.stack.size();
-            if (x.argint < 0 || a <= (size_t)x.argint) return evalFail(res, fr, x);
+            if (x.argint < 0 || a <= (size_t)x.argint) return res;
             std::swap(fr.stack[a - 1 - x.argint], fr.stack[a - 1]);
             continue;
         }
         if (op == "COPY") {
             size_t a = fr.stack.size();
-            if (x.argint < 0 || a <= (size_t)x.argint) return evalFail(res, fr, x);
+            if (x.argint < 0 || a <= (size_t)x.argint) return res;
             fr.stack.push_back(fr.stack[a - 1 - x.argint]);
             continue;
         }
@@ -158,12 +207,12 @@ EvalResult runFrame(Frame& fr) {
         if (op == "RETURN_CONST") {
             res.val = x.constval;
             res.ok = true;
-            return evalFail(res, fr, x);
+            return res;
         }
         if (op == "LOAD_FAST" || op == "LOAD_FAST_CHECK" || op == "LOAD_FAST_BORROW"
                 || op == "LOAD_DEREF" || op == "LOAD_FAST_AND_CLEAR") {
             Value* v = fr.lookup(x.nameval);
-            if (!v) return evalFail(res, fr, x);
+            if (!v) return res;
             fr.stack.push_back(*v);
             continue;
         }
@@ -214,7 +263,7 @@ EvalResult runFrame(Frame& fr) {
         }
         if (op == "LOAD_ATTR") {
             Value obj = fr.pop();
-            if (!obj.isStr() && !obj.isSeq()) return evalFail(res, fr, x);
+            if (!obj.isStr() && !obj.isSeq()) return res;
             fr.stack.push_back(makeBound(x.nameval, obj));
             continue;
         }
@@ -224,7 +273,7 @@ EvalResult runFrame(Frame& fr) {
             if (flag & 0x02) fr.pop();
             if (flag & 0x04) fr.pop();
             Value c = fr.pop();
-            if (!c.isCode()) return evalFail(res, fr, x);
+            if (!c.isCode()) return res;
             fr.stack.push_back(makeFn(c.code));
             continue;
         }
@@ -236,8 +285,12 @@ EvalResult runFrame(Frame& fr) {
             if (fn.tag == kTagNull) fn = fr.pop();
             while (!fr.stack.empty() && fr.stack.back().tag == kTagNull) fr.stack.pop_back();
             fr.failed = false;
+            if (cnt == 0 && fn.tag < 6) {
+                fr.stack.push_back(fn);
+                continue;
+            }
             if (fn.tag == kTagBound) {
-                return evalFail(res, fr, x);
+                return res;
             }
             if (fn.tag == 18 && fr.env->aliases) {
                 Value r;
@@ -247,13 +300,14 @@ EvalResult runFrame(Frame& fr) {
                 }
             }
             EvalResult sub = callValue(fn, argv, *fr.env);
-            if (!sub.ok) return evalFail(res, fr, x);
+            if (!sub.ok) return res;
             fr.stack.push_back(sub.val);
             continue;
         }
         if (op == "BINARY_OP") {
             Value r = fr.pop();
             Value l = fr.pop();
+            if (l.tag == kTagFn || l.tag == 18 || r.tag == kTagFn || r.tag == 18) forceThunks(l, r, *fr.env);
             std::string bop = binopStr((int)x.argint);
             if (bop == "subscript") {
                 if (l.tag == kTagJunk || r.tag == kTagJunk) {
@@ -342,6 +396,7 @@ EvalResult runFrame(Frame& fr) {
         if (op == "COMPARE_OP") {
             Value r = fr.pop();
             Value l = fr.pop();
+            if (l.tag == kTagFn || l.tag == 18 || r.tag == kTagFn || r.tag == 18) forceThunks(l, r, *fr.env);
             std::string c = x.nameval;
             bool okc = true;
             bool rv = false;
@@ -382,7 +437,7 @@ EvalResult runFrame(Frame& fr) {
                 else okc = false;
                 if (x.argint & 1) rv = !rv;
             }
-            if (!okc) return evalFail(res, fr, x);
+            if (!okc) return res;
             fr.stack.push_back(Value::makeBool(rv));
             continue;
         }
@@ -431,7 +486,7 @@ EvalResult runFrame(Frame& fr) {
             continue;
         }
         if (op == "LIST_APPEND") {
-            if ((int)fr.stack.size() < (int)x.argint + 2) return evalFail(res, fr, x);
+            if ((int)fr.stack.size() < (int)x.argint + 2) return res;
             Value v = fr.pop();
             Value& arr = fr.stack[fr.stack.size() - (size_t)x.argint];
             if (arr.tag == 7 && arr.seq) arr.seq->items.push_back(v);
@@ -440,35 +495,35 @@ EvalResult runFrame(Frame& fr) {
         if (op == "UNPACK_SEQUENCE") {
             int cnt = (int)x.argint;
             Value v = fr.pop();
-            if (!v.isSeq() || !v.seq || (int)v.seq->items.size() != cnt) return evalFail(res, fr, x);
+            if (!v.isSeq() || !v.seq || (int)v.seq->items.size() != cnt) return res;
             for (int k = cnt - 1; k >= 0; k--) fr.stack.push_back(v.seq->items[(size_t)k]);
             continue;
         }
         if (op == "POP_JUMP_IF_FALSE" || op == "POP_JUMP_IF_TRUE") {
             Value t = fr.pop();
-            if (fr.failed || t.tag > 11 || t.tag == kTagJunk) return evalFail(res, fr, x);
+            if (fr.failed || t.tag > 11 || t.tag == kTagJunk) return res;
             bool want = (op == "POP_JUMP_IF_TRUE");
             if (t.truth() == want) {
                 int ti = fr.idxOf(x.target);
-                if (ti < 0) return evalFail(res, fr, x);
+                if (ti < 0) return res;
                 i = ti;
             }
             continue;
         }
         if (op == "POP_JUMP_IF_NONE" || op == "POP_JUMP_IF_NOT_NONE") {
             Value t = fr.pop();
-            if (fr.failed) return evalFail(res, fr, x);
+            if (fr.failed) return res;
             bool want = (op == "POP_JUMP_IF_NONE");
             if (t.isNone() == want) {
                 int ti = fr.idxOf(x.target);
-                if (ti < 0) return evalFail(res, fr, x);
+                if (ti < 0) return res;
                 i = ti;
             }
             continue;
         }
         if (op == "JUMP_FORWARD" || op == "JUMP_BACKWARD" || op == "JUMP_BACKWARD_NO_INTERRUPT") {
             int ti = fr.idxOf(x.target);
-            if (ti < 0) return evalFail(res, fr, x);
+            if (ti < 0) return res;
             i = ti;
             continue;
         }
@@ -476,7 +531,7 @@ EvalResult runFrame(Frame& fr) {
             Value key = fr.pop();
             Value cont = fr.pop();
             Value val = fr.pop();
-            if (fr.failed) return evalFail(res, fr, x);
+            if (fr.failed) return res;
             if (cont.isDict() && cont.dict) {
                 bool hit = false;
                 for (auto& pr : cont.dict->pairs) {
@@ -490,20 +545,20 @@ EvalResult runFrame(Frame& fr) {
             } else if (cont.isSeq() && cont.seq && cont.seq->kind == '[' && key.isInt()) {
                 long long k = key.i;
                 if (k < 0) k += (long long)cont.seq->items.size();
-                if (k < 0 || k >= (long long)cont.seq->items.size()) return evalFail(res, fr, x);
+                if (k < 0 || k >= (long long)cont.seq->items.size()) return res;
                 cont.seq->items[(size_t)k] = val;
             } else {
-                return evalFail(res, fr, x);
+                return res;
             }
             continue;
         }
         if (op == "BUILD_STRING") {
             int cnt = (int)x.argint;
-            if ((int)fr.stack.size() < cnt) return evalFail(res, fr, x);
+            if ((int)fr.stack.size() < cnt) return res;
             std::string out;
             for (int k = (int)fr.stack.size() - cnt; k < (int)fr.stack.size(); k++) {
                 const Value& p = fr.stack[(size_t)k];
-                if (!p.isStr()) return evalFail(res, fr, x);
+                if (!p.isStr()) return res;
                 out += p.s;
             }
             fr.stack.resize(fr.stack.size() - (size_t)cnt);
@@ -511,13 +566,13 @@ EvalResult runFrame(Frame& fr) {
             continue;
         }
         if (op == "LIST_EXTEND") {
-            if ((int)fr.stack.size() < (int)x.argint + 2) return evalFail(res, fr, x);
+            if ((int)fr.stack.size() < (int)x.argint + 2) return res;
             Value v = fr.pop();
             Value& arr = fr.stack[fr.stack.size() - (size_t)x.argint];
             if (arr.tag == 7 && arr.seq && v.isSeq() && v.seq) {
                 arr.seq->items.insert(arr.seq->items.end(), v.seq->items.begin(), v.seq->items.end());
             } else if (arr.tag == 7 && arr.seq && v.isStr()) {
-                for (size_t k = 0; k < utfLen(v.s); k++) arr.seq->items.push_back(Value::makeStr(utfAt(v.s, k)));
+                for (size_t k = 0; k < (size_t)utfLen(v.s); k++) arr.seq->items.push_back(Value::makeStr(utfAt(v.s, k)));
             }
             continue;
         }
@@ -528,7 +583,7 @@ EvalResult runFrame(Frame& fr) {
                 fr.stack.push_back(it);
                 continue;
             }
-            if (!it.isStr() && !it.isSeq() && !it.isDict()) return evalFail(res, fr, x);
+            if (!it.isStr() && !it.isSeq() && !it.isDict()) return res;
             Value v;
             if (it.isDict() && it.dict) {
                 std::vector<Value> keys;
@@ -549,21 +604,21 @@ EvalResult runFrame(Frame& fr) {
                 v.i = 0;
                 v.b = false;
             } else {
-                return evalFail(res, fr, x);
+                return res;
             }
             fr.stack.push_back(v);
             continue;
         }
         if (op == "FOR_ITER") {
-            if (fr.stack.empty()) return evalFail(res, fr, x);
+            if (fr.stack.empty()) return res;
             if (fr.stack.back().tag == kTagJunk) {
                 fr.stack.pop_back();
                 int tj = fr.idxOf(x.target);
-                if (tj < 0) return evalFail(res, fr, x);
+                if (tj < 0) return res;
                 i = tj;
                 continue;
             }
-            if (fr.stack.back().tag != kTagIter) return evalFail(res, fr, x);
+            if (fr.stack.back().tag != kTagIter) return res;
             size_t cnt = fr.stack.back().b ? (size_t)utfLen(fr.stack.back().s)
                 : (fr.stack.back().seq ? fr.stack.back().seq->items.size() : 0);
             if (fr.stack.back().i < (long long)cnt) {
@@ -576,11 +631,11 @@ EvalResult runFrame(Frame& fr) {
             }
             fr.stack.pop_back();
             int ti = fr.idxOf(x.target);
-            if (ti < 0) return evalFail(res, fr, x);
+            if (ti < 0) return res;
             i = ti;
             continue;
         }
-        return evalFail(res, fr, x);
+        return res;
     }
     return res;
 }
@@ -624,8 +679,6 @@ static std::string bigDecSub(std::string a, const std::string& b) {
     return out;
 }
 
-static std::string kKy = "309485009821345068724781055";
-static std::string kHuge = "3333333333333333333333333333333333333333333333333333333333242422222222222222222722222233";
 
 static bool intToDecimal(const Value& v, std::string* out) {
     if (v.tag != 2) return false;

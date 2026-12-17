@@ -3,20 +3,6 @@
 #include <set>
 
 namespace unmeo {
-
-static void splitCommaNames(const std::string& ar, std::vector<std::string>& out) {
-    size_t c = 0;
-    while (c <= ar.size()) {
-        size_t d = ar.find(',', c);
-        std::string piece = d == std::string::npos ? ar.substr(c) : ar.substr(c, d - c);
-        size_t a = piece.find_first_not_of(' ');
-        size_t b = piece.find_last_not_of(' ');
-        if (a != std::string::npos) out.push_back(piece.substr(a, b - a + 1));
-        if (d == std::string::npos) break;
-        c = d + 1;
-    }
-}
-
 static bool isCompFiller(const std::string& op) {
     return op == "EXTENDED_ARG" || op == "NOT_TAKEN" || op == "NOP" || op == "SWAP";
 }
@@ -36,13 +22,17 @@ int StackSim::handleComp(int i, int end) {
     }
     int b = j2;
     while (b < end && (in[(size_t)b].op == "SWAP" || isCompFiller(in[(size_t)b].op))) b++;
-    if (!(b < end && in[(size_t)b].op == "BUILD_LIST" && in[(size_t)b].arg == 0)) return i + 1;
+    char kind = 0;
+    if (b < end && in[(size_t)b].op == "BUILD_LIST" && in[(size_t)b].arg == 0) kind = '[';
+    else if (b < end && in[(size_t)b].op == "BUILD_SET" && in[(size_t)b].arg == 0) kind = 's';
+    else if (b < end && in[(size_t)b].op == "BUILD_MAP" && in[(size_t)b].arg == 0) kind = 'm';
+    if (!kind) return i + 1;
     int fi = b + 1;
     while (fi < end && (in[(size_t)fi].op == "SWAP" || isCompFiller(in[(size_t)fi].op))) fi++;
     if (!(fi < end && in[(size_t)fi].op == "FOR_ITER")) return i + 1;
     int fend = T(in[(size_t)fi].target);
     int gi = -1;
-    for (int back = i; back >= (int)std::max(0, i - 4); back--) {
+    for (int back = i; back >= (int)std::max(0, i - 10); back--) {
         if (in[(size_t)back].op == "GET_ITER") {
             gi = back;
             break;
@@ -59,30 +49,33 @@ int StackSim::handleComp(int i, int end) {
             varnames.push_back(q.nameval);
             stI++;
         } else if (q.op == "STORE_FAST_STORE_FAST") {
-            splitCommaNames(q.argrepr, varnames);
+            splitCommaTrim(q.argrepr, varnames);
             stI++;
         } else if (q.op == "STORE_FAST_LOAD_FAST") {
             std::vector<std::string> nm;
-            splitCommaNames(q.argrepr, nm);
+            splitCommaTrim(q.argrepr, nm);
             if (!nm.empty()) varnames.push_back(nm[0]);
             sflfIdx = stI;
             stI++;
             break;
+        } else if (q.op == "UNPACK_SEQUENCE") {
+            stI++;
         } else if (q.op == "FOR_ITER" || q.op == "END_FOR" || q.op == "POP_ITER" || q.op == "JUMP_BACKWARD"
                    || q.op == "GET_ITER" || q.op == "SWAP" || q.op == "EXTENDED_ARG" || q.op == "NOT_TAKEN" || q.op == "NOP") {
             stI++;
         } else break;
     }
+    const char* addOp = kind == '[' ? "LIST_APPEND" : (kind == 's' ? "SET_ADD" : "MAP_ADD");
     int la = -1;
     int endJ = -1;
     for (int k = stI; k < lim; k++) {
         if (in[(size_t)k].op == "JUMP_BACKWARD" && in[(size_t)k].target == in[(size_t)fi].off) endJ = k;
     }
     if (endJ != -1) {
-        for (int k = stI; k < endJ; k++) if (in[(size_t)k].op == "LIST_APPEND") la = k;
+        for (int k = stI; k < endJ; k++) if (in[(size_t)k].op == addOp) la = k;
     }
     if (la == -1) {
-        for (int k = stI; k < lim; k++) if (in[(size_t)k].op == "LIST_APPEND") { la = k; break; }
+        for (int k = stI; k < lim; k++) if (in[(size_t)k].op == addOp) { la = k; break; }
     }
     if (la == -1 || varnames.empty()) return i + 1;
     std::vector<GenClause> clauses;
@@ -116,22 +109,22 @@ int StackSim::handleComp(int i, int end) {
         std::string iter2 = backExpr(in, sk, g, *al);
         pos = k3 + 1;
         std::vector<std::string> vars2;
-        bool sflf = false;
         while (pos < la) {
             const Ins& q = in[(size_t)pos];
             if (q.op == "STORE_FAST" || q.op == "STORE_NAME") {
                 vars2.push_back(q.nameval);
                 pos++;
             } else if (q.op == "STORE_FAST_STORE_FAST") {
-                splitCommaNames(q.argrepr, vars2);
+                splitCommaTrim(q.argrepr, vars2);
                 pos++;
             } else if (q.op == "STORE_FAST_LOAD_FAST") {
                 std::vector<std::string> nm;
-                splitCommaNames(q.argrepr, nm);
+                splitCommaTrim(q.argrepr, nm);
                 if (!nm.empty()) vars2.push_back(nm[0]);
-                sflf = true;
                 break;
-            } else if (q.op == "FOR_ITER" || q.op == "END_FOR" || q.op == "POP_ITER" || q.op == "JUMP_BACKWARD"
+            } else if (q.op == "UNPACK_SEQUENCE") {
+            stI++;
+        } else if (q.op == "FOR_ITER" || q.op == "END_FOR" || q.op == "POP_ITER" || q.op == "JUMP_BACKWARD"
                        || q.op == "GET_ITER" || q.op == "SWAP" || q.op == "EXTENDED_ARG" || q.op == "NOT_TAKEN" || q.op == "NOP") {
                 pos++;
             } else break;
@@ -197,11 +190,18 @@ int StackSim::handleComp(int i, int end) {
     } catch (RenderBudgetExceeded&) {
         r2.st.clear();
     }
-    std::string expr = r2.st.size() == 1 ? rvText(r2.st.back(), *al)
-        : (r2.hasLast ? rvText(r2.last, *al) : "??");
+    std::string expr;
+    if (kind == 'm') {
+        if (r2.st.size() >= 2) {
+            expr = rvText(r2.st[r2.st.size() - 2], *al) + ": " + rvText(r2.st.back(), *al);
+        } else expr = r2.hasLast ? rvText(r2.last, *al) : "??";
+    } else {
+        expr = r2.st.size() == 1 ? rvText(r2.st.back(), *al)
+            : (r2.hasLast ? rvText(r2.last, *al) : "??");
+    }
     std::string parts;
     for (auto& cl : clauses) parts += " for " + joinNames(cl.vars) + " in " + cl.iter;
-    std::string compTxt = "[" + expr + parts + (hasCond ? " if " + condTxt : "") + "]";
+    std::string compTxt = (kind == '[' ? "[" : "{") + expr + parts + (hasCond ? " if " + condTxt : "") + (kind == '[' ? "]" : "}");
     pop();
     int q2 = la + 1;
     std::set<std::string> remaining(clears.begin(), clears.end());
@@ -212,7 +212,7 @@ int StackSim::handleComp(int i, int end) {
         steps++;
         if (q.op == "STORE_FAST_STORE_FAST" || q.op == "STORE_FAST_LOAD_FAST") {
             std::vector<std::string> fnames;
-            splitCommaNames(q.argrepr, fnames);
+            splitCommaTrim(q.argrepr, fnames);
             std::vector<std::string> hit;
             for (auto& f : fnames) if (remaining.count(f)) hit.push_back(f);
             if (!hit.empty()) {
@@ -237,7 +237,7 @@ int StackSim::handleComp(int i, int end) {
         }
         firstReal = q2;
     }
-    if (firstReal != -1 && remaining.empty() && (in[(size_t)firstReal].op == "STORE_FAST" || in[(size_t)firstReal].op == "STORE_NAME"
+    if (firstReal != -1 && (in[(size_t)firstReal].op == "STORE_FAST" || in[(size_t)firstReal].op == "STORE_NAME"
             || in[(size_t)firstReal].op == "STORE_GLOBAL") && !isCjkText(in[(size_t)firstReal].nameval)
             && in[(size_t)firstReal].nameval != "_") {
         emit(in[(size_t)firstReal].nameval + " = " + compTxt);

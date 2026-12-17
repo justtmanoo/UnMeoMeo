@@ -131,31 +131,4 @@ bool callSafeBuiltin(const std::string& fn, const std::vector<Value>& argv, Valu
     }
     return false;
 }
-
-bool callStrMethod(const std::string& meth, const std::vector<Value>& argv, Value& out) {
-    if (argv.empty() || !argv[0].isStr()) return false;
-    const std::string& s = argv[0].s;
-    if (meth == "join") {
-        if (argv.size() != 2 || !argv[1].isSeq() || !argv[1].seq) return false;
-        std::string r;
-        for (size_t k = 0; k < argv[1].seq->items.size(); k++) {
-            if (k) r += s;
-            if (!argv[1].seq->items[k].isStr()) return false;
-            r += argv[1].seq->items[k].s;
-        }
-        out = Value::makeStr(r);
-        return true;
-    }
-    if (meth == "upper" && argv.size() == 1) { out = Value::makeStr(strToUpper(s)); return true; }
-    if (meth == "lower" && argv.size() == 1) { out = Value::makeStr(strToLower(s)); return true; }
-    if (meth == "strip" && argv.size() == 1) { out = Value::makeStr(strStrip(s)); return true; }
-    if (meth == "isdigit" && argv.size() == 1) {
-        bool d = !s.empty();
-        for (char c : s) if (c < '0' || c > '9') d = false;
-        out = Value::makeBool(d);
-        return true;
-    }
-    return false;
-}
-
 }

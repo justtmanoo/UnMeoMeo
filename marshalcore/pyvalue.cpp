@@ -1,5 +1,4 @@
 #include "pyvalue.hpp"
-#include <sstream>
 #include <cstdio>
 #include <cstdlib>
 
@@ -237,24 +236,6 @@ std::string utfAt(const std::string& s, long long idx) {
     }
     return "";
 }
-
-std::string pyTypeStr(const Value& v) {    switch (v.tag) {
-        case 0: return "NoneType";
-        case 1: return "bool";
-        case 2: return "int";
-        case 3: return "float";
-        case 4: return "str";
-        case 5: return "bytes";
-        case 6: return "tuple";
-        case 7: return "list";
-        case 8: return "dict";
-        case 9: return "set";
-        case 10: return "frozenset";
-        case 11: return "code";
-        default: return "NoneType";
-    }
-}
-
 bool valEqual(const Value& a, const Value& b) {
     if (a.tag != b.tag) return false;
     switch (a.tag) {
@@ -285,8 +266,7 @@ bool valEqual(const Value& a, const Value& b) {
 }
 
 PyCode::PyCode()
-    : argcount(0), posonly(0), kwonly(0), nlocals(0), stacksize(0),
-      flags(0), firstlineno(0), minor(0), isModern(true) {}
+    : argcount(0), kwonly(0), flags(0), minor(0) {}
 
 int PyCode::coArgc() const { return argcount; }
 bool PyCode::coVarargs() const { return (flags & 0x04) != 0; }
@@ -303,18 +283,4 @@ static void walkInner(const std::shared_ptr<PyCode>& c, std::vector<std::shared_
 void walkCodes(const std::shared_ptr<PyCode>& root, std::vector<std::shared_ptr<PyCode>>& out) {
     walkInner(root, out);
 }
-
-void collectAllConsts(const std::shared_ptr<PyCode>& root, std::vector<std::shared_ptr<PyCode>>& out) {
-    walkCodes(root, out);
-}
-
-std::shared_ptr<PyCode> findQual(const std::shared_ptr<PyCode>& root, const std::string& qual) {
-    std::vector<std::shared_ptr<PyCode>> all;
-    walkCodes(root, all);
-    for (auto& c : all) {
-        if (c->qualname == qual || c->name == qual) return c;
-    }
-    return nullptr;
-}
-
 }

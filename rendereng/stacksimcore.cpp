@@ -1,14 +1,12 @@
 #include "blockgen.hpp"
-#include <cstdio>
 #include <cstdlib>
-#include <algorithm>
 
 namespace unmeo {
 
 StackSim::StackSim(BlockGen* g, const std::vector<Ins>& in, std::vector<char>& sk,
                    const AliasState& a, int indent, bool comprehension, int depth)
     : gen(g), ins(&in), skip(&sk), ind(indent), comp(comprehension), xd(depth),
-      hasLast(false), pendingActive(false), pendingCount(0), retSeen(false), al(&a), ci(0) {
+      hasLast(false), pendingActive(false), pendingCount(0), pendingStar(-1), retSeen(false), al(&a), ci(0) {
     for (size_t k = 0; k < in.size(); k++) tg[(long long)in[k].off] = (int)k;
 }
 

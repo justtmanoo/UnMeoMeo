@@ -1,5 +1,6 @@
 #include "stacksim.hpp"
 #include <algorithm>
+#include <cstdlib>
 
 namespace unmeo {
 
@@ -24,8 +25,24 @@ int StackSim::handleCall(int i, int end) {
         std::reverse(args.begin(), args.end());
         RVal slot = st.empty() ? RVal::plain("??") : pop();
         RVal fn = st.empty() ? RVal::plain("??") : pop();
+        if (isNullText(fn) && !isNullText(slot)) std::swap(fn, slot);
+        std::vector<std::string> kwn;
+        if (!kwNames.empty()) kwn = parseTupleRepr(kwNames);
         if (fn.isKind("LAM")) {
             push(RVal::of("LAM", fn.text));
+        } else if (!kwn.empty() && (size_t)k > kwn.size()) {
+            size_t npos = (size_t)k - kwn.size();
+            std::string fne = rvText(fn, *al);
+            std::string list;
+            for (size_t q = 0; q < npos; q++) {
+                if (q) list += ", ";
+                list += rvText(args[q], *al);
+            }
+            for (size_t q = 0; q < kwn.size(); q++) {
+                if (!list.empty()) list += ", ";
+                list += kwn[q] + "=" + rvText(args[npos + q], *al);
+            }
+            push(RVal::of("CALL", fne + "(" + list + ")"));
         } else if (fn.isKind("CJK") || fn.isKind("EXC")) {
             std::string fnm = fn.text;
             auto it = al->materialized.find(fnm);
@@ -35,17 +52,21 @@ int StackSim::handleCall(int i, int end) {
             std::string fne = rvText(fn, *al);
             push(RVal::of("CALL", fne + "(" + argsText(args, *al) + ")"));
         }
+        kwNames.clear();
         return i + 1;
     }
     if (op == "CALL_KW") {
         int k = (int)o.arg;
-        RVal kwNames = pop();
+        std::string kwsrc = kwNames;
+        if (kwsrc.empty()) kwsrc = rvText(pop(), *al);
         std::vector<RVal> args;
         for (int q = 0; q < k; q++) args.push_back(pop());
         std::reverse(args.begin(), args.end());
-        if (!st.empty()) pop();
+        RVal slot = st.empty() ? RVal::plain("??") : pop();
         RVal fn = st.empty() ? RVal::plain("??") : pop();
-        std::vector<std::string> kwn = parseTupleRepr(rvText(kwNames, *al));
+        if (isNullText(fn) && !isNullText(slot)) std::swap(fn, slot);
+        std::vector<std::string> kwn = parseTupleRepr(kwsrc);
+        kwNames.clear();
         size_t npos = (size_t)k - kwn.size();
         std::vector<RVal> posArgs(args.begin(), args.begin() + (long)npos);
         std::vector<RVal> kwArgs(args.begin() + (long)npos, args.end());
@@ -70,7 +91,6 @@ int StackSim::handleCall(int i, int end) {
         std::string t1u = rvText(t1, *al);
         std::string kwtxt;
         RVal posT, fn;
-        bool have = false;
         if ((t1u.size() >= 2 && t1u.front() == '{' && t1u.back() == '}') || startsWith(t1u, "**")) {
             if (startsWith(t1u, "**")) kwtxt = t1u;
             else {
@@ -79,15 +99,12 @@ int StackSim::handleCall(int i, int end) {
             }
             posT = st.empty() ? RVal::plain("??") : pop();
             fn = st.empty() ? RVal::plain("??") : pop();
-            have = true;
         } else if (isNullText(t1)) {
             posT = st.empty() ? RVal::plain("??") : pop();
             fn = st.empty() ? RVal::plain("??") : pop();
-            have = true;
         } else {
             posT = t1;
             fn = st.empty() ? RVal::plain("??") : pop();
-            have = true;
         }
         if (isNullText(fn)) fn = st.empty() ? RVal::plain("??") : pop();
         if (!st.empty() && isNullText(st.back())) pop();

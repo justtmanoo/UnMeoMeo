@@ -1,10 +1,8 @@
 #include "mainrun.hpp"
-#include <sstream>
 #include "../marshalcore/loader.hpp"
 #include "pipeline.hpp"
 #include "../unmeoart/unmeoart.hpp"
 #include <cctype>
-#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <sys/resource.h>
@@ -17,7 +15,7 @@ SessionConfig::SessionConfig() : outDirName("UnMeoNeo_out") {}
 void capMemory() {
     struct rlimit rl;
     if (getrlimit(RLIMIT_AS, &rl) != 0) return;
-    rlim_t cap = (rlim_t)8 * 1024 * 1024 * 1024;
+    const rlim_t cap = (rlim_t)8 * 1024 * 1024 * 1024;
     if (rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > cap) {
         rl.rlim_cur = cap;
         setrlimit(RLIMIT_AS, &rl);
@@ -25,29 +23,21 @@ void capMemory() {
 }
 
 static std::string trimSpaces(const std::string& s) {
-    size_t a = 0, b = s.size();
-    while (a < b && (unsigned char)s[a] <= ' ') a++;
-    while (b > a && (unsigned char)s[b - 1] <= ' ') b--;
-    return s.substr(a, b - a);
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
 }
 
 std::string trimQuotes(const std::string& s) {
     std::string t = trimSpaces(s);
-    while (!t.empty() && t.back() == '"') t.pop_back();
-    while (!t.empty() && t.front() == '"') t.erase(t.begin());
-    std::string t2 = trimSpaces(t);
-    while (!t2.empty() && t2.back() == '\'') t2.pop_back();
-    while (!t2.empty() && t2.front() == '\'') t2.erase(t2.begin());
-    return t2;
+    if (t.size() >= 2 && (t.front() == '"' || t.front() == '\'') && t.back() == t.front()) t = t.substr(1, t.size() - 2);
+    return trimSpaces(t);
 }
 
 bool canReadText(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    char buf[4096];
-    while (f.read(buf, sizeof(buf)) || f.gcount() > 0) {
-    }
-    return !f.bad();
+    return f.good();
 }
 
 static void fileInfo(const std::string& path, long* bytes, int* lines) {
@@ -63,13 +53,13 @@ static void fileInfo(const std::string& path, long* bytes, int* lines) {
 }
 
 static void printBanner() {
-    if (stdoutHasColor()) {
-        std::string banner = bannerMerge(kUnmeoTitleText, kUnmeoBannerArt, true);
-        std::cout << colorDiagonal(stageGradient(), banner) << "\n";
-    } else {
+    if (!stdoutHasColor()) {
         std::cout << kUnmeoBannerArt << "\n >> UnMeoNeo\n >> Deobfuscator Pymeomeo\n >> Author: @justtmanoo\n";
         std::cout << " [i] cài pystyle để có giao diện màu như bản gốc\n";
+        return;
     }
+    std::string banner = bannerMerge(kUnmeoTitleText, kUnmeoBannerArt, true);
+    std::cout << colorDiagonal(stageGradient(), banner) << "\n";
 }
 
 static void printStage(const std::string& text) {
@@ -86,47 +76,43 @@ static std::string promptStage(const std::string& text) {
     return line;
 }
 
-static void runOne(const std::string& file, const SessionConfig& cfg) {
+static bool runOne(const std::string& file, const SessionConfig& cfg, std::ostream& err) {
     LoaderResult r = loadTarget(file);
     if (!r.ok || !r.code) {
-        printStage("Lỗi đọc code: " + (r.layerNote.empty() ? std::string("không giải mã được layer") : r.layerNote));
-        return;
+        err << "Lỗi đọc code: " << (r.layerNote.empty() ? std::string("không giải mã được layer") : r.layerNote) << "\n";
+        return false;
     }
-    std::ostringstream meta;
-    meta << "inner code: " << r.code->name << " file=" << r.code->filename << " version=3." << r.minor
-         << " nconst=" << r.code->consts.size() << " codesize=" << r.code->bytecode.size();
-    printStage(meta.str());
-    printStage("Đang decompile tĩnh toàn bộ...");
+    std::cout << "inner code: " << r.code->name << " file=" << r.code->filename << " version=3." << r.minor
+              << " nconst=" << r.code->consts.size() << " codesize=" << r.code->bytecode.size() << "\n";
     std::string note;
     std::string dest = decompileInner(r.code, cfg.outDirName, file, &note);
     long bytes = 0;
     int lines = 0;
     fileInfo(dest, &bytes, &lines);
     std::cout << "wrote " << dest << " (" << bytes << " bytes, " << lines << " lines)\n";
-    printStage("XONG → " + dest);
+    return true;
 }
 
 void runInteractive(const SessionConfig& cfg) {
     printBanner();
     while (true) {
-        std::string file = trimQuotes(promptStage(" Your Pyneomeo File:: "));
-        if (file == "\x01") {
+        std::string raw = promptStage(" Your Pyneomeo File:: ");
+        std::string file = trimQuotes(raw);
+        while (raw != "\x01" && !canReadText(file)) {
+            raw = promptStage(access(file.c_str(), F_OK) != 0
+                ? " Enter correct Pymeomeo File (file not found): "
+                : " Enter correct Pymeomeo File: ");
+            file = trimQuotes(raw);
+        }
+        if (raw == "\x01") {
             std::cout << "\n bye 👋\n";
             return;
         }
-        while (!canReadText(file)) {
-            if (access(file.c_str(), F_OK) != 0) file = trimQuotes(promptStage(" Enter correct Pymeomeo File (file not found): "));
-            else file = trimQuotes(promptStage(" Enter correct Pymeomeo File: "));
-            if (file == "\x01") {
-                std::cout << "\n bye 👋\n";
-                return;
-            }
-        }
-        if (stdoutHasColor()) std::cout << stageLine("Đang unwrap layers: " + file, "UnMeoMeo") << "\n";
-        else std::cout << "Đang unwrap layers: " << file << "\n";
-        runOne(file, cfg);
-        std::string again = trimQuotes(promptStage(" More File? (y/N):: "));
-        if (again == "\x01") return;
+        printStage("Đang unwrap layers: " + file);
+        runOne(file, cfg, std::cout);
+        std::string rawAgain = promptStage(" More File? (y/N):: ");
+        if (rawAgain == "\x01") return;
+        std::string again = trimQuotes(rawAgain);
         for (auto& c : again) c = (char)tolower((unsigned char)c);
         if (again != "y") return;
     }
@@ -135,19 +121,8 @@ void runInteractive(const SessionConfig& cfg) {
 int runDirect(const std::string& input, const std::string& outDir) {
     SessionConfig cfg;
     cfg.outDirName = outDir;
-    LoaderResult r = loadTarget(input);
-    if (!r.ok || !r.code) {
-        std::cerr << "Lỗi đọc code: " << input << "\n";
-        return 1;
-    }
-    std::cout << "inner code: " << r.code->name << " file=" << r.code->filename << " version=3." << r.minor
-              << " nconst=" << r.code->consts.size() << " codesize=" << r.code->bytecode.size() << "\n";
-    std::string note;
-    std::string dest = decompileInner(r.code, cfg.outDirName, input, &note);
-    long bytes = 0;
-    int lines = 0;
-    fileInfo(dest, &bytes, &lines);
-    std::cout << "wrote " << dest << " (" << bytes << " bytes, " << lines << " lines)\n";
+    if (!runOne(input, cfg, std::cerr)) return 1;
+    printStage("XONG");
     return 0;
 }
 

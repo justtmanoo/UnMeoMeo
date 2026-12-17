@@ -32,6 +32,5 @@ private:
     Value refFetch(long idx);
 };
 
-Value marshalParse(const std::vector<unsigned char>& raw, bool modern);
 
 }

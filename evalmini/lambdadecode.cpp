@@ -1,11 +1,11 @@
 #include "lambdadecode.hpp"
+#include "aliasfold.hpp"
 #include "strops.hpp"
 #include <algorithm>
 #include <set>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <cstdio>
 
 namespace unmeo {
 
@@ -114,21 +114,32 @@ static bool namesHas(const PyCode& c, const std::string& n) {
     return false;
 }
 
-static void collectJian(const std::shared_ptr<PyCode>& c, std::vector<std::string>& out, std::set<PyCode*>& seen) {
+static bool hasRoleName(const PyCode& c, const AliasState* al, const char* role, const char* legacy) {
+    for (auto& x : c.names) {
+        if (legacy && x == legacy) return true;
+        if (al) {
+            auto it = al->primRoles.find(x);
+            if (it != al->primRoles.end() && it->second == role) return true;
+        }
+    }
+    return false;
+}
+
+static void collectJian(const std::shared_ptr<PyCode>& c, std::vector<std::string>& out, std::set<PyCode*>& seen, const AliasState* al) {
     if (seen.count(c.get())) return;
     seen.insert(c.get());
-    if (namesHas(*c, "剪圶駃")) {
+    if (hasRoleName(*c, al, "jian", "剪圶駃")) {
         for (auto& x : decodeInsns(c, c->minor)) {
             if (x.op == "LOAD_CONST" && x.constval.tag == 5) out.push_back(jianDec(x.constval));
         }
     }
-    for (auto& k : c->consts) if (k.isCode()) collectJian(k.code, out, seen);
+    for (auto& k : c->consts) if (k.isCode()) collectJian(k.code, out, seen, al);
 }
 
-static void collectHuge(const std::shared_ptr<PyCode>& c, std::vector<std::string>& out, std::set<PyCode*>& seen) {
+static void collectHuge(const std::shared_ptr<PyCode>& c, std::vector<std::string>& out, std::set<PyCode*>& seen, const AliasState* al) {
     if (seen.count(c.get())) return;
     seen.insert(c.get());
-    if (namesHas(*c, "蓒黠窧") || namesHas(*c, "碳湳疽")) {
+    if (hasRoleName(*c, al, "chr", "蓒黠窧") || namesHas(*c, "碳湳疽")) {
         for (auto& x : decodeInsns(c, c->minor)) {
             if (x.op != "LOAD_CONST") continue;
             if (x.constval.isSeq() && x.constval.seq) {
@@ -139,7 +150,7 @@ static void collectHuge(const std::shared_ptr<PyCode>& c, std::vector<std::strin
             }
         }
     }
-    for (auto& k : c->consts) if (k.isCode()) collectHuge(k.code, out, seen);
+    for (auto& k : c->consts) if (k.isCode()) collectHuge(k.code, out, seen, al);
 }
 
 static std::shared_ptr<PyCode> unwrapLambdaChain(std::shared_ptr<PyCode> c) {
@@ -148,11 +159,18 @@ static std::shared_ptr<PyCode> unwrapLambdaChain(std::shared_ptr<PyCode> c) {
     while (true) {
         std::vector<Ins> ins = decodeInsns(c, c->minor);
         std::vector<const Ins*> real;
-        for (auto& x : ins) if (x.op != "EXTENDED_ARG") real.push_back(&x);
-        if (real.size() == 5 && real[0]->op == "PUSH_NULL" && real[1]->op == "LOAD_CONST" && real[1]->constval.isCode()
+        for (auto& x : ins) {
+            if (x.op == "EXTENDED_ARG" || x.op == "RESUME" || x.op == "NOP" || x.op == "NOT_TAKEN"
+                    || x.op == "CACHE" || x.op == "COPY_FREE_VARS" || x.op == "MAKE_CELL") continue;
+            real.push_back(&x);
+        }
+        bool viaCall = real.size() == 5 && real[0]->op == "PUSH_NULL" && real[1]->op == "LOAD_CONST"
                 && real[2]->op == "MAKE_FUNCTION" && real[3]->op == "CALL" && real[3]->arg == 0
-                && real[4]->op == "RETURN_VALUE") {
-            std::shared_ptr<PyCode> inner = real[1]->constval.code;
+                && real[4]->op == "RETURN_VALUE";
+        bool viaReturn = real.size() == 3 && real[0]->op == "LOAD_CONST" && real[1]->op == "MAKE_FUNCTION"
+                && real[2]->op == "RETURN_VALUE";
+        if ((viaCall || viaReturn) && real[viaCall ? 1 : 0]->constval.isCode()) {
+            std::shared_ptr<PyCode> inner = real[viaCall ? 1 : 0]->constval.code;
             if (seen.count(inner.get())) return c;
             seen.insert(inner.get());
             c = inner;
@@ -175,10 +193,10 @@ Value decodeLambda(const std::shared_ptr<PyCode>& code, int depth, AliasState* a
     }
     std::vector<std::string> ints;
     std::set<PyCode*> seen;
-    collectJian(c, ints, seen);
+    collectJian(c, ints, seen, al);
     std::vector<std::string> hugeInts;
     seen.clear();
-    collectHuge(c, hugeInts, seen);
+    collectHuge(c, hugeInts, seen, al);
     EvalEnv env;
     env.aliases = al;
     if (isCmp) {

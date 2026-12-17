@@ -22,7 +22,6 @@ std::vector<unsigned char> a85decode(const std::vector<unsigned char>& src, bool
 std::vector<unsigned char> b64decode(const std::vector<unsigned char>& src, bool* ok);
 std::vector<unsigned char> bzipDecompress(const std::vector<unsigned char>& src, bool* ok);
 std::vector<unsigned char> zlibInflate(const std::vector<unsigned char>& src, bool* ok);
-std::vector<unsigned char> zlibDecompressAuto(const std::vector<unsigned char>& src, bool* ok);
 
 std::shared_ptr<PyCode> parseMarshal(const std::vector<unsigned char>& raw, int* minorOut);
 std::vector<unsigned char> extractBytesLiteral(const std::vector<unsigned char>& src);

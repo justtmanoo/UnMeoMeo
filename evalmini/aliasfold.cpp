@@ -1,7 +1,6 @@
 #include "aliasfold.hpp"
 #include "staticexec.hpp"
 #include <cstring>
-#include <cstdio>
 #include <algorithm>
 
 namespace unmeo {
@@ -30,11 +29,6 @@ bool isCjkName(const std::string& s) {
     }
     return false;
 }
-
-bool isAsciiName(const std::string& s) {
-    return !isCjkName(s);
-}
-
 bool looksJunkName(const std::string& s) {
     return !s.empty() && isCjkName(s);
 }
@@ -243,7 +237,8 @@ static bool isRevEvalStore(const std::vector<Ins>& ins, long j) {
     bool c4 = i4.op == "LOAD_CONST" && i4.constval.tag == 2 && i4.constval.i == -1;
     bool c5 = i5.op == "LOAD_CONST" && i5.constval.isNone();
     bool c6 = i6.op == "LOAD_CONST" && i6.constval.isNone();
-    return ins[(size_t)p1].op == "CALL" && ins[(size_t)p2].op == "BINARY_OP" && ins[(size_t)p2].arg == 26
+    return ins[(size_t)p1].op == "CALL" && (ins[(size_t)p2].op == "BINARY_SUBSCR"
+            || (ins[(size_t)p2].op == "BINARY_OP" && ins[(size_t)p2].arg == 26))
         && ins[(size_t)p3].op == "BUILD_SLICE" && c4 && c5 && c6 && ins[(size_t)p7].op == "CALL";
 }
 
@@ -308,15 +303,25 @@ void materializeAliases(const std::shared_ptr<PyCode>& module, AliasState& st) {
         }
         if (!ok || concat.empty()) continue;
         EvalResult br = evalStatic(bcode, {Value::makeStr(concat)}, env);
-        if (!br.ok || !br.val.isStr() || br.val.s.empty()) continue;
-        std::string name = br.val.s;
-        std::reverse(name.begin(), name.end());
-        if (st.isSafeBuiltin(name) || name == "print" || name == "input" || name == "__import__"
-                || name == "eval" || name == "map" || name == "vars" || name == "type" || name == "callable") {
-            st.materialized[X] = name;
-            st.globalValues[X] = Value::makeStr(name);
-            env.global()[X] = Value::makeStr(name);
+        auto accept = [&](const std::string& n) {
+            return st.isSafeBuiltin(n) || n == "print" || n == "input" || n == "__import__"
+                || n == "eval" || n == "map" || n == "vars" || n == "type" || n == "callable";
+        };
+        std::string name;
+        if (br.ok && br.val.isStr() && !br.val.s.empty()) {
+            name = br.val.s;
+            std::reverse(name.begin(), name.end());
         }
+        if (!accept(name)) {
+            std::string flipped = concat;
+            std::reverse(flipped.begin(), flipped.end());
+            if (accept(concat)) name = concat;
+            else if (accept(flipped)) name = flipped;
+        }
+        if (!accept(name)) continue;
+        st.materialized[X] = name;
+        st.globalValues[X] = Value::makeStr(name);
+        env.global()[X] = Value::makeStr(name);
     }
 }
 

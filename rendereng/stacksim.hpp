@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "renvalue.hpp"
 
@@ -23,7 +24,9 @@ struct StackSim {
     int pendingCount;
     std::string pendingExpr;
     std::vector<std::string> pendingTargets;
+    int pendingStar = -1;
     bool retSeen;
+    std::string kwNames;
     std::unordered_map<long long, int> tg;
     const AliasState* al;
     int ci;
@@ -38,6 +41,7 @@ struct StackSim {
     RVal pop();
     void push(const RVal& v);
     int run(int i, int end);
+    int unpackTargets(int i, int count, std::string& out);
     int handleLoad(int i, int end);
     int handleStore(int i, int end);
     int handleCall(int i, int end);
@@ -47,6 +51,8 @@ struct StackSim {
 };
 
 int backExprStart(const std::vector<Ins>& in, std::vector<char>& skip, int ui, int maxback);
+int fwdStmtEnd(const std::vector<Ins>& in, const std::vector<char>& sk, int from, int end,
+               const std::function<int(long long)>& T);
 std::string backExpr(const std::vector<Ins>& in, std::vector<char>& skip, int ui,
                      const AliasState& al, int maxback = 400);
 int condStart(const std::vector<Ins>& in, const std::vector<char>& skip, int ui);

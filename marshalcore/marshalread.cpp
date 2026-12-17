@@ -1,5 +1,4 @@
 #include "marshalread.hpp"
-#include <cstdio>
 #include <cstring>
 
 namespace unmeo {
@@ -152,14 +151,13 @@ Value MarshalReader::readTuple(char type) {
 Value MarshalReader::readCode() {
     auto co = std::make_shared<PyCode>();
     bool flagRef = curFlag;
-    co->isModern = modern;
     Value cv = Value::makeCode(co);
     if (flagRef) regRef(cv);
     co->argcount = (int)readLong32();
-    co->posonly = (int)readLong32();
+    readLong32();
     co->kwonly = (int)readLong32();
-    if (!modern) co->nlocals = (int)readLong32();
-    co->stacksize = (int)readLong32();
+    if (!modern) readLong32();
+    readLong32();
     co->flags = (int)readLong32();
     Value codeB = readObject();
     if (!good) return cv;
@@ -178,14 +176,13 @@ Value MarshalReader::readCode() {
             for (auto& x : lpn.seq->items) co->localsplus.push_back(x.asStr());
         Value lpk = readObject();
         if (!good) return cv;
-        co->kinds = lpk.raw;
+        const std::vector<unsigned char>& kinds = lpk.raw;
         for (size_t k = 0; k < co->localsplus.size(); k++) {
-            unsigned char kind = k < co->kinds.size() ? co->kinds[k] : (unsigned char)0x20;
+            unsigned char kind = k < kinds.size() ? kinds[k] : (unsigned char)0x20;
             if (kind & 0x20) co->varnames.push_back(co->localsplus[k]);
             if (kind & 0x40) co->cellvars.push_back(co->localsplus[k]);
             if (kind & 0x80) co->freevars.push_back(co->localsplus[k]);
         }
-        co->nlocals = (int)co->varnames.size();
     } else {
         for (int w = 0; w < 3; w++) {
             Value tv = readObject();
@@ -212,8 +209,8 @@ Value MarshalReader::readCode() {
     } else {
         co->qualname = co->name;
     }
-    co->firstlineno = (int)readLong32();
-    Value lt = readObject();
+    readLong32();
+    readObject();
     if (!good) return cv;
     if (modern) {
         Value et = readObject();
@@ -340,12 +337,4 @@ Value MarshalReader::readObject() {
 Value MarshalReader::load() {
     return readObject();
 }
-
-Value marshalParse(const std::vector<unsigned char>& raw, bool modern) {
-    MarshalReader r(raw, modern);
-    Value v = r.load();
-    if (!r.ok()) return Value::none();
-    return v;
-}
-
 }

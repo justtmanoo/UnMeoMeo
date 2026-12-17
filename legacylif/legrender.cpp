@@ -1,6 +1,5 @@
 #include "legrender.hpp"
 #include "leglifter.hpp"
-#include "leglifter.hpp"
 #include "legjunk.hpp"
 #include "../evalmini/aliasfold.hpp"
 #include "../evalmini/lambdadecode.hpp"
@@ -421,6 +420,12 @@ std::vector<std::pair<int, std::string>> collectModuleStmts(const std::shared_pt
                                         }
                                     }
                                     guardDone = true;
+                                    int cfrom = i;
+                                    for (auto& e : fn.exctab) {
+                                        int esi = fn.idx(e.start), eei = fn.idx(e.end);
+                                        if (esi >= 0 && eei > i && esi <= i) cfrom = std::min(cfrom, esi);
+                                    }
+                                    covered.push_back({cfrom, j});
                                     break;
                                 }
                             }

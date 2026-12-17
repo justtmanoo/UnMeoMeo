@@ -6,8 +6,6 @@
 
 namespace unmeo {
 
-std::string strToUpper(const std::string& s);
-std::string strToLower(const std::string& s);
 std::string strStrip(const std::string& s);
 long long utfDecodeAt(const std::string& s, size_t bytePos);
 std::string utfEncode(unsigned int cp);

@@ -1,5 +1,5 @@
 #include "stacksim.hpp"
-#include <algorithm>
+#include <cstdlib>
 #include <set>
 
 namespace unmeo {
@@ -76,7 +76,7 @@ static bool isBalanceWalk(const std::vector<Ins>& in, const std::vector<char>& s
 
 int backExprStart(const std::vector<Ins>& in, std::vector<char>& skip, int ui, int maxback) {
     int start = -1;
-    isBalanceWalk(in, skip, ui, maxback, -8, 6, start);
+    isBalanceWalk(in, skip, ui, maxback, -4096, 6, start);
     return start;
 }
 
@@ -117,7 +117,9 @@ std::string backExpr(const std::vector<Ins>& in, std::vector<char>& skip, int ui
     } catch (RenderBudgetExceeded&) {
         return "??";
     }
-    if (!r.st.empty()) return rvText(r.st.back(), al);
+    if (!r.st.empty()) {
+        return rvText(r.st.back(), al);
+    }
     return "??";
 }
 

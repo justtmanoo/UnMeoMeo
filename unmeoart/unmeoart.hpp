@@ -10,7 +10,6 @@ extern const char* const kUnmeoTitleText;
 std::string ansiColor(int r, int g, int b);
 std::string ansiWhite();
 std::string ansiReset();
-std::string mixStatic(const std::vector<std::string>& colors);
 std::vector<std::string> mixDynamic(const std::vector<std::string>& colors);
 std::vector<std::string> stageGradient();
 std::string colorDiagonal(const std::vector<std::string>& grad, const std::string& text);

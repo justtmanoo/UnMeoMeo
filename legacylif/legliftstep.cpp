@@ -1,7 +1,6 @@
 #include "leglifter.hpp"
 #include "legjunk.hpp"
 #include <algorithm>
-#include <cstring>
 
 namespace unmeo {
 

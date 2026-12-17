@@ -1,10 +1,51 @@
 #include "stacksim.hpp"
+#include <cstdlib>
 #include "blockgen.hpp"
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 
 namespace unmeo {
+int StackSim::unpackTargets(int i, int count, std::string& out) {
+    const std::vector<Ins>& in = *ins;
+    std::vector<char>& sk = *skip;
+    int n = (int)in.size();
+    std::vector<std::string> parts;
+    int k = i;
+    while ((int)parts.size() < count && k < n) {
+        if (sk[(size_t)k]) {
+            k++;
+            continue;
+        }
+        const Ins& q = in[(size_t)k];
+        if (q.op == "EXTENDED_ARG" || q.op == "NOT_TAKEN" || q.op == "NOP") {
+            k++;
+            continue;
+        }
+        if (q.op == "UNPACK_SEQUENCE") {
+            std::string sub;
+            int ni = unpackTargets(k + 1, (int)q.arg, sub);
+            if (sub.empty()) return i;
+            parts.push_back("(" + sub + ")");
+            k = ni;
+            continue;
+        }
+        if (q.op == "STORE_FAST_STORE_FAST") {
+            std::vector<std::string> tsplit;
+            splitCommaTrim(q.argrepr, tsplit);
+            for (auto& nm : tsplit) parts.push_back(nm);
+            k++;
+            continue;
+        }
+        if (q.op == "STORE_NAME" || q.op == "STORE_FAST" || q.op == "STORE_GLOBAL" || q.op == "STORE_DEREF") {
+            parts.push_back(q.nameval);
+            k++;
+            continue;
+        }
+        return i;
+    }
+    if ((int)parts.size() != count) return i;
+    out = joinNames(parts);
+    return k;
+}
 
 static bool isLoopHead(const std::vector<LoopRange>* loops, long long tv) {
     if (!loops) return false;
@@ -20,6 +61,27 @@ static bool isLoopEnd(const std::vector<LoopRange>* loops, long long tv) {
 
 static bool isDeleteOp(const std::string& op) {
     return startsWith(op, "DELETE_");
+}
+
+static bool moreCode(const std::vector<Ins>& in, const std::vector<char>& sk, int from, int end) {
+    for (int k = from; k < end; k++) {
+        const Ins& q = in[(size_t)k];
+        if (sk[(size_t)k] || q.op == "EXTENDED_ARG" || q.op == "NOT_TAKEN" || q.op == "NOP") continue;
+        if (q.op == "POP_EXCEPT" || q.op == "SWAP" || q.op == "COPY" || q.op == "RERAISE"
+                || q.op == "PUSH_EXC_INFO" || q.op == "POP_TOP" || q.op == "CHECK_EXC_MATCH"
+                || q.op == "STORE_FAST" || q.op == "DELETE_FAST" || startsWith(q.op, "JUMP_")) continue;
+        if (q.op == "LOAD_CONST" && q.constval.isNone()) continue;
+        return true;
+    }
+    return false;
+}
+
+static RVal takeReturn(const std::vector<RVal>& st, bool hasLast, const RVal& last) {
+    for (size_t k = st.size(); k-- > 0; ) {
+        if (!isNullText(st[k])) return st[k];
+    }
+    if (hasLast && !isNullText(last)) return last;
+    return RVal::plain("\x01");
 }
 
 int StackSim::run(int i, int end) {
@@ -38,8 +100,7 @@ int StackSim::run(int i, int end) {
         const Ins& o = in[(size_t)i];
         ci = i;
         const std::string& op = o.op;
-        const std::string& ar = o.argrepr;
-        if (isSkipOp(op)) {
+        const std::string& ar = o.argrepr;        if (isSkipOp(op)) {
             i++;
             continue;
         }
@@ -59,7 +120,17 @@ int StackSim::run(int i, int end) {
                 i++;
                 continue;
             }
-            if ((int)st.size() >= dist && dist >= 1) push(st[(size_t)st.size() - dist]);
+            if ((int)st.size() >= dist && dist >= 1) {
+                RVal cp = st[(size_t)st.size() - dist];
+                if (cp.isPlain() && cp.text != kNullText) {
+                    RVal mk = RVal::of("CP", cp.text);
+                    mk.extra.push_back(std::to_string(dist));
+                    push(mk);
+                    i++;
+                    continue;
+                }
+                push(cp);
+            }
             i++;
             continue;
         }
@@ -97,7 +168,7 @@ int StackSim::run(int i, int end) {
             i = r;
             continue;
         }
-        if (op == "STORE_FAST_LOAD_FAST" || op == "STORE_FAST_STORE_FAST" || op == "STORE_NAME"
+        if (op == "UNPACK_EX" || op == "STORE_FAST_LOAD_FAST" || op == "STORE_FAST_STORE_FAST" || op == "STORE_NAME"
                 || op == "STORE_GLOBAL" || op == "STORE_FAST" || op == "STORE_DEREF" || op == "STORE_ATTR"
                 || op == "STORE_SUBSCR" || op == "STORE_SLICE") {
             int r = handleStore(i, end);
@@ -177,7 +248,7 @@ int StackSim::run(int i, int end) {
             continue;
         }
         if (op == "IMPORT_FROM") {
-            RVal mtop = pop();
+            RVal mtop = st.empty() ? RVal::plain("??") : st.back();
             std::string modNm;
             if (mtop.isKind("IMPORT")) modNm = mtop.text;
             else modNm = rvText(mtop, *al);
@@ -189,8 +260,23 @@ int StackSim::run(int i, int end) {
         }
         if (op == "LOAD_ATTR") {
             RVal obj = rvUnwrap(pop(), *al);
+            bool meth = !ar.empty() && (ar.find("NULL") != std::string::npos || ar.find("self") != std::string::npos);
+            if (meth) push(RVal::plain(kNullText));
             push(RVal::plain(obj.text + "." + o.nameval));
-            if (!ar.empty() && (ar.find("NULL") != std::string::npos || ar.find("self") != std::string::npos)) push(RVal::plain(kNullText));
+            i++;
+            continue;
+        }
+        if (op == "LOAD_SUPER_ATTR") {
+            rvUnwrap(pop(), *al);
+            rvUnwrap(pop(), *al);
+            RVal sup = rvUnwrap(pop(), *al);
+            push(RVal::plain(kNullText));
+            push(RVal::plain((sup.isPlain() && sup.text == "super" ? "super" : sup.text) + "()." + o.nameval));
+            i++;
+            continue;
+        }
+        if (op == "KW_NAMES") {
+            kwNames = rvLit(o.constval);
             i++;
             continue;
         }
@@ -202,29 +288,29 @@ int StackSim::run(int i, int end) {
         }
         if (op == "FORMAT_SIMPLE") {
             RVal v = pop();
-            push(rvIsCall(v) ? v : RVal::of("VAL", "str(" + rvText(v, *al) + ")"));
+            push(RVal::of("VAL", rvText(v, *al)));
             i++;
             continue;
         }
         if (op == "FORMAT_VALUE") {
+            bool hasSpec = (o.argint & 0x04) != 0;
+            RVal spec = hasSpec ? pop() : RVal::plain("");
             RVal v = pop();
-            RVal spec;
-            bool hasSpec = (o.argint & 0x03) != 0;
-            if (hasSpec) spec = pop();
-            int conv = (int)((o.argint >> 2) & 0x03);
+            int conv = (int)(o.argint & 0x03);
             std::string vu = rvText(v, *al);
             if (conv == 1) vu = "str(" + vu + ")";
             else if (conv == 2) vu = "repr(" + vu + ")";
             else if (conv == 3) vu = "ascii(" + vu + ")";
             std::string sp = hasSpec ? rvText(spec, *al) : "None";
-            if (hasSpec && sp != "None") push(RVal::of("VAL", "format(" + vu + ", " + sp + ")"));
-            else push(RVal::of("VAL", "str(" + vu + ")"));
+            if (hasSpec && sp != "None" && !sp.empty()) push(RVal::of("VAL", "format(" + vu + ", " + sp + ")"));
+            else if (conv == 0) push(RVal::of("VAL", "str(" + vu + ")"));
+            else push(RVal::of("VAL", vu));
             i++;
             continue;
         }
         if (op == "CONVERT_VALUE") {
             RVal v = rvUnwrap(pop(), *al);
-            int conv = o.argint ? (int)((o.argint >> 4) & 0x03) : 1;
+            int conv = (int)o.argint;
             if (conv == 1) push(RVal::of("VAL", "str(" + v.text + ")"));
             else if (conv == 2) push(RVal::of("VAL", "repr(" + v.text + ")"));
             else if (conv == 3) push(RVal::plain("ascii(" + v.text + ")"));
@@ -241,8 +327,7 @@ int StackSim::run(int i, int end) {
             for (size_t q = 0; q < parts.size(); q++) {
                 std::string p = rvText(parts[q], *al);
                 if (q) s += " + ";
-                if (p.empty() || (p[0] != '\'' && p[0] != '"')) s += "str(" + p + ")";
-                else s += p;
+                s += p;
             }
             push(RVal::of("VAL", s));
             i++;
@@ -315,9 +400,22 @@ int StackSim::run(int i, int end) {
             continue;
         }
         if (op == "COMPARE_OP" || op == "IS_OP" || op == "CONTAINS_OP") {
-            std::string b = rvText(pop(), *al);
-            std::string a = rvText(pop(), *al);
-            push(RVal::of("VAL", "(" + a + " " + ar + " " + b + ")"));
+            RVal rb = pop();
+            RVal ra = pop();
+            std::string b = rvText(rb, *al);
+            bool chained = ra.isKind("CMP") && ra.extra.size() == 3;
+            if (chained && ra.isKind("CMP") && ra.extra.size() == 3) {
+                std::string whole = ra.extra[0] + " " + ra.extra[1] + " " + ra.extra[2] + " " + ar + " " + b;
+                RVal r = RVal::of("CMP", "(" + whole + ")");
+                r.extra = {ra.extra[0], ra.extra[1], ra.extra[2] + " " + ar + " " + b};
+                push(r);
+                i++;
+                continue;
+            }
+            std::string a = ra.isKind("CP") ? ra.text : rvText(ra, *al);
+            RVal r = RVal::of("CMP", "(" + a + " " + ar + " " + b + ")");
+            r.extra = {a, ar, b};
+            push(r);
             i++;
             continue;
         }
@@ -328,42 +426,55 @@ int StackSim::run(int i, int end) {
             continue;
         }
         if (op == "RETURN_VALUE") {
-            RVal v = st.empty() ? (hasLast ? last : RVal::plain("\x01")) : pop();
-            std::string val = rvText(v, *al);
-            if (!retSeen) {
-                if (val == "\x01") {
-                    emit("return None");
-                    retSeen = true;
-                    i++;
-                    continue;
-                }
-                if (val != "None") {
-                    emit("return " + val);
-                    retSeen = true;
-                } else if (ind > 0) {
-                    emit("return");
-                    retSeen = true;
-                }
+            RVal v = takeReturn(st, hasLast, last);
+            st.clear();
+            std::string val = isNullText(v) ? "None" : rvText(v, *al);
+            bool bare = (val == "\x01" || val == "None");
+            if (bare && moreCode(in, sk, i + 1, end)) {
+                i++;
+                continue;
             }
+            if (val == "\x01") {
+                emit("return None");
+            } else if (val != "None") {
+                emit("return " + val);
+            } else if (gen && gen->funcScope) {
+                emit("return");
+            }
+            retSeen = true;
             i++;
             continue;
         }
         if (op == "RETURN_CONST") {
             std::string val = rvLit(o.constval);
             if (val.empty()) val = "None";
-            if (!retSeen) {
-                if (val != "None") {
-                    emit("return " + val);
-                    retSeen = true;
-                } else if (ind > 0) {
-                    emit("return");
-                    retSeen = true;
-                }
+            bool bare = (val == "None");
+            if (bare && moreCode(in, sk, i + 1, end)) {
+                i++;
+                continue;
             }
+            if (val != "None") {
+                emit("return " + val);
+            } else if (gen && gen->funcScope) {
+                emit("return");
+            }
+            retSeen = true;
             i++;
             continue;
         }
         if (op == "RAISE_VARARGS") {
+            std::string cause;
+            if ((int)o.arg >= 2) cause = rvText(pop(), *al);
+            if ((int)o.arg >= 1) {
+                std::string ex = rvText(pop(), *al);
+                if (!ex.empty() && ex != "??" && ex != kNullText) {
+                    std::string txt = "raise " + ex;
+                    if ((int)o.arg >= 2 && !cause.empty()) txt += " from " + cause;
+                    emit(txt);
+                }
+            } else {
+                emit("raise");
+            }
             i++;
             continue;
         }
@@ -382,9 +493,20 @@ int StackSim::run(int i, int end) {
             i++;
             continue;
         }
+        if (op == "UNPACK_SEQUENCE" && !pendingActive) {
+            std::string tgt;
+            int ni = unpackTargets(i + 1, (int)o.arg, tgt);
+            if (ni > i + 1 && !tgt.empty()) {
+                std::string v = rvText(pop(), *al);
+                emit(tgt + " = " + v);
+                i = ni;
+                continue;
+            }
+        }
         if (op == "UNPACK_SEQUENCE") {
             std::string v = rvText(pop(), *al);
             pendingActive = true;
+            pendingStar = -1;
             pendingCount = (int)o.arg;
             pendingExpr = v;
             pendingTargets.clear();
@@ -400,10 +522,41 @@ int StackSim::run(int i, int end) {
             i++;
             continue;
         }
+        if (op == "BUILD_CONST_KEY_MAP") {
+            int k = (int)o.arg;
+            RVal keysRv = pop();
+            std::vector<std::string> vals;
+            for (int q = 0; q < k; q++) vals.insert(vals.begin(), rvText(pop(), *al));
+            std::vector<std::string> keys;
+            if (keysRv.items.size() == (size_t)k) {
+                for (auto& it : keysRv.items) keys.push_back(it);
+            } else {
+                std::string t = keysRv.text;
+                if (t.size() >= 2 && t.front() == '(' && t.back() == ')') t = t.substr(1, t.size() - 2);
+                size_t p = 0;
+                while (p < t.size() && (int)keys.size() < k) {
+                    size_t c = t.find(',', p);
+                    std::string piece = strStrip(c == std::string::npos ? t.substr(p) : t.substr(p, c - p));
+                    if (!piece.empty()) keys.push_back(piece);
+                    if (c == std::string::npos) break;
+                    p = c + 1;
+                }
+            }
+            std::string s = "{";
+            for (size_t q = 0; q < vals.size(); q++) {
+                if (q) s += ", ";
+                s += (q < keys.size() ? keys[q] : std::string("??")) + ": " + (vals[q].empty() ? std::string("None") : vals[q]);
+            }
+            s += "}";
+            push(RVal::of("DICT", s));
+            i++;
+            continue;
+        }
         if (op == "BUILD_TUPLE") {
             int k = (int)o.arg;
             std::vector<std::string> items;
-            for (int q = 0; q < k; q++) items.push_back(rvText(pop(), *al));
+            std::vector<std::string> kinds;
+            for (int q = 0; q < k; q++) { RVal z = pop(); items.push_back(rvText(z, *al)); kinds.push_back(z.kind + "|" + z.text); }
             std::reverse(items.begin(), items.end());
             std::string s = "(";
             for (size_t q = 0; q < items.size(); q++) {

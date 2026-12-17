@@ -1,36 +1,8 @@
 #include "stacksim.hpp"
-#include "../evalmini/lambdadecode.hpp"
-#include <cstdio>
 #include <cstdlib>
+#include "../evalmini/lambdadecode.hpp"
 
 namespace unmeo {
-
-static Value lambdaVal(const std::shared_ptr<PyCode>& c, const AliasState& al) {
-    Value v = decodeLambda(c, 0, const_cast<AliasState*>(&al));
-    if (!isJunkValue(v)) return v;
-    EvalEnv env;
-    env.aliases = const_cast<AliasState*>(&al);
-    for (auto& kv : al.globalValues) env.global()[kv.first] = kv.second;
-    EvalResult r = evalStatic(c, {}, env);
-    if (!r.ok) return makeJunk();
-    return r.val;
-}
-
-static std::vector<std::string> splitNames(const std::string& ar) {
-    std::vector<std::string> out;
-    size_t p = 0;
-    while (p <= ar.size()) {
-        size_t c = ar.find(',', p);
-        std::string piece = (c == std::string::npos) ? ar.substr(p) : ar.substr(p, c - p);
-        size_t a = piece.find_first_not_of(' ');
-        size_t b = piece.find_last_not_of(' ');
-        if (a != std::string::npos) out.push_back(piece.substr(a, b - a + 1));
-        if (c == std::string::npos) break;
-        p = c + 1;
-    }
-    return out;
-}
-
 int StackSim::handleLoad(int i, int end) {
     const std::vector<Ins>& in = *ins;
     const Ins& o = in[(size_t)i];
@@ -39,7 +11,7 @@ int StackSim::handleLoad(int i, int end) {
     if (op == "LOAD_CONST") {
         const Value& av = o.constval;
         if (av.isCode() && av.code->name == "<lambda>") {
-            Value v = lambdaVal(av.code, *al);
+            Value v = lambdaValueOf(av.code, *al);
             std::string lit = isJunkValue(v) ? "None" : rvLit(v);
             push(RVal::of("LAM", lit));
             return i + 1;
@@ -85,7 +57,9 @@ int StackSim::handleLoad(int i, int end) {
         return i + 1;
     }
     if (op == "LOAD_FAST_LOAD_FAST") {
-        for (auto& nmm : splitNames(ar)) {
+        std::vector<std::string> nsplit;
+        splitCommaTrim(ar, nsplit);
+        for (auto& nmm : nsplit) {
             std::string nm = rn(nmm);
             if (isCjkText(nm)) push(RVal::of("CJK", nm));
             else push(RVal::plain(nm));
@@ -93,19 +67,24 @@ int StackSim::handleLoad(int i, int end) {
         return i + 1;
     }
     if (op == "LOAD_FAST_BORROW_LOAD_FAST_BORROW") {
-        for (auto& nmm : splitNames(ar)) push(RVal::plain(rn(nmm)));
+        std::vector<std::string> nsplit2;
+        splitCommaTrim(ar, nsplit2);
+        for (auto& nmm : nsplit2) push(RVal::plain(rn(nmm)));
         return i + 1;
     }
     std::string nm = rn(o.nameval);
+    bool pushNull = (op == "LOAD_GLOBAL") && !ar.empty() && ar.find("NULL") != std::string::npos && ar.find("self") == std::string::npos;
+    if (pushNull) push(RVal::plain(kNullText));
+    auto mit = al->materialized.find(nm);
+    if (mit != al->materialized.end() && !isCjkText(mit->second)) {
+        push(RVal::plain(mit->second));
+        return i + 1;
+    }
     if (isCjkText(nm)) {
         if (al->classAliases.count(nm)) push(RVal::of("EXC", nm));
         else push(RVal::of("CJK", nm));
     } else {
-        auto it = al->materialized.find(nm);
-        push(RVal::plain(it != al->materialized.end() ? it->second : nm));
-    }
-    if ((op == "LOAD_GLOBAL") && !ar.empty() && ar.find("NULL") != std::string::npos && ar.find("self") == std::string::npos) {
-        push(RVal::plain(kNullText));
+        push(RVal::plain(nm));
     }
     return i + 1;
 }

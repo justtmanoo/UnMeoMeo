@@ -1,9 +1,8 @@
 #include "loader.hpp"
 #include "marshalread.hpp"
+#include "sourcepass.hpp"
 #include "../opcodemap/instrdecode.hpp"
 #include <fstream>
-#include <cstring>
-#include <cctype>
 #include <cstring>
 #include <cctype>
 #include <bzlib.h>
@@ -152,11 +151,6 @@ std::vector<unsigned char> zlibInflate(const std::vector<unsigned char>& src, bo
     *ok = true;
     return out;
 }
-
-std::vector<unsigned char> zlibDecompressAuto(const std::vector<unsigned char>& src, bool* ok) {
-    return zlibInflate(src, ok);
-}
-
 std::shared_ptr<PyCode> parseMarshal(const std::vector<unsigned char>& raw, int* minorOut) {
     for (int modern = 1; modern >= 0; modern--) {
         MarshalReader rd(raw, modern != 0);
@@ -176,7 +170,7 @@ std::shared_ptr<PyCode> parseMarshal(const std::vector<unsigned char>& raw, int*
                 bool bad = false;
                 while (i + 1 < bc.size()) {
                     int opb = bc[i];
-                    const char* nm = (opb < 256) ? ov.names[opb] : "<x>";
+                    const char* nm = opName(ov, opb);
                     if (nm[0] == '<') { bad = true; break; }
                     int cw = cacheEntries(ov, nm);
                     i += 2 + (size_t)(2 * cw);
@@ -187,7 +181,7 @@ std::shared_ptr<PyCode> parseMarshal(const std::vector<unsigned char>& raw, int*
             if (score < 0) continue;
             if (!all.empty() && all[0]->bytecode.size() >= 2) {
                 int op0 = all[0]->bytecode[0];
-                const char* nm0 = (op0 < 256) ? ov.names[op0] : "<x>";
+                const char* nm0 = opName(ov, op0);
                 if (strcmp(nm0, "RESUME") == 0) score += 1000000;
             }
             if (score > bestScore) {
@@ -321,6 +315,12 @@ LoaderResult loadTarget(const std::string& path) {
         }
         if (!v.isStr()) break;
         cur.assign(v.s.begin(), v.s.end());
+    }
+    res.code = compileSourceFile(path, &minor);
+    if (res.code) {
+        res.minor = minor;
+        res.layerNote = "source compile";
+        res.ok = true;
     }
     return res;
 }

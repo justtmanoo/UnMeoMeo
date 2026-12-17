@@ -124,7 +124,6 @@ struct Node {
     std::vector<NodePtr> keys;
     std::string asname;
     int level;
-    std::string matchKind;
     size_t s0;
     size_t s1;
 
@@ -141,7 +140,6 @@ ParseResult parsePythonModule(const std::string& src);
 
 void collectChildNodes(const NodePtr& n, std::vector<NodePtr>& out);
 void walkNodes(const NodePtr& n, std::vector<NodePtr>& out);
-std::string nodeSourceText(const NodePtr& n);
 std::string nodeDumpText(const NodePtr& n);
 
 }

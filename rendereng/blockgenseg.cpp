@@ -1,39 +1,10 @@
 #include "blockgen.hpp"
+#include <cstdlib>
 #include "../evalmini/lambdadecode.hpp"
 
 namespace unmeo {
-
-static std::string pad(int ind) {
-    std::string s;
-    for (int k = 0; k < ind; k++) s += "    ";
-    return s;
-}
-
-
-
-static bool isJunkName(const std::string& s) {
-    return !s.empty() && isCjkText(s);
-}
-
-static bool inList(const std::string& op, const char* const* lst, int cnt) {
-    for (int k = 0; k < cnt; k++) if (op == lst[k]) return true;
-    return false;
-}
-
-static std::vector<std::string> splitLines(const std::string& txt) {
-    std::vector<std::string> out;
-    size_t p = 0;
-    while (p <= txt.size()) {
-        size_t c = txt.find('\n', p);
-        out.push_back(c == std::string::npos ? txt.substr(p) : txt.substr(p, c - p));
-        if (c == std::string::npos) break;
-        p = c + 1;
-    }
-    return out;
-}
-
 static bool holderIsh(const std::shared_ptr<PyCode>& co) {
-    return isDecodeHolderDef(co) || isJunkName(co->name) || startsWith(co->name, "__");
+    return isDecodeHolderDef(co) || isJunkNameText(co->name) || startsWith(co->name, "__");
 }
 
 bool BlockGen::renderDefSplice(int i, int end, std::vector<std::string>& out, int ind, int& next) {
@@ -49,7 +20,7 @@ bool BlockGen::renderDefSplice(int i, int end, std::vector<std::string>& out, in
     if (j < end && (in[(size_t)j].op == "STORE_NAME" || in[(size_t)j].op == "STORE_GLOBAL" || in[(size_t)j].op == "STORE_FAST")) {
         std::string nm = in[(size_t)j].nameval;
         if (!holderIsh(co) && !isCjkText(nm) && nm != "_") {
-            for (auto& l : indentLines(splitLines(renderFunctionV2(co, nm, false, *al)), ind)) out.push_back(l);
+            for (auto& l : indentLines(splitLinesOf(renderFunctionV2(co, nm, false, *al)), ind)) out.push_back(l);
         }
         next = j + 1;
         return true;
@@ -77,11 +48,11 @@ bool BlockGen::renderDefSplice(int i, int end, std::vector<std::string>& out, in
                 while (q >= 0) {
                     const std::string& opn = in[(size_t)q].op;
                     if (sk[(size_t)q]) {
-                        if (inList(opn, kBound, 23)) break;
+                        if (opInList(opn, kBound, 23)) break;
                         q--;
                         continue;
                     }
-                    if (inList(opn, kValOps, 29)) {
+                    if (opInList(opn, kValOps, 29)) {
                         q--;
                         continue;
                     }
@@ -108,9 +79,9 @@ bool BlockGen::renderDefSplice(int i, int end, std::vector<std::string>& out, in
                         if (stLast.find("??") == std::string::npos) dec = stLast;
                     }
                 }
-                for (auto& l : indentLines(splitLines(renderFunctionV2(co, nm, false, *al)), ind)) out.push_back(l);
-                if (!dec.empty()) out.push_back(pad(ind) + nm + " = " + dec + "(" + nm + ")");
-                else out.push_back(pad(ind) + nm + " = " + nm + "()");
+                for (auto& l : indentLines(splitLinesOf(renderFunctionV2(co, nm, false, *al)), ind)) out.push_back(l);
+                if (!dec.empty()) out.push_back(padIndent(ind) + nm + " = " + dec + "(" + nm + ")");
+                else out.push_back(padIndent(ind) + nm + " = " + nm + "()");
             }
             next = k + 1;
             return true;
@@ -172,28 +143,53 @@ bool BlockGen::renderFor(int i, int end, std::vector<std::string>& out, int ind,
         nst = store + 1;
     }
     std::string itv = backExpr(in, sk, i, *al);
-    out.push_back(pad(ind) + "for " + var + " in " + itv + ":");
-    loops.push_back({in[(size_t)j].off, in[(size_t)j].target});
+    int bodyFrom = nst;
+    int bodyTo = fend != -1 ? fend : end;
+    long long brk = -1;
+    for (int q = bodyFrom; q < bodyTo; q++) {
+        if (sk[(size_t)q]) continue;
+        const Ins& bq = in[(size_t)q];
+        if ((bq.op == "JUMP_FORWARD" || bq.op == "JUMP_ABSOLUTE") && bq.hasTarget
+                && fend != -1 && ct(bq.target) > ct(in[(size_t)fend].off)) {
+            if (brk == -1 || ct(bq.target) < brk) brk = ct(bq.target);
+        }
+    }
+    long long loopEnd = fend != -1 ? in[(size_t)fend].target : -1;
+    if (brk != -1) loopEnd = brk;
+    out.push_back(padIndent(ind) + "for " + var + " in " + itv + ":");
+    loops.push_back({in[(size_t)j].off, loopEnd});
     size_t mark = out.size();
     if (fend != -1) {
         int lend = fend;
         int kk2 = fend - 1;
         long long fh = in[(size_t)j].off;
-        while (kk2 >= nst) {
-            if ((in[(size_t)kk2].op == "JUMP_BACKWARD" || in[(size_t)kk2].op == "JUMP_BACKWARD_NO_INTERRUPT") && ct(in[(size_t)kk2].target) == fh) {
-                lend = kk2;
-                break;
-            }
-            kk2--;
+        while (kk2 >= nst && (in[(size_t)kk2].op == "EXTENDED_ARG" || in[(size_t)kk2].op == "NOT_TAKEN" || in[(size_t)kk2].op == "NOP")) kk2--;
+        if (kk2 >= nst && (in[(size_t)kk2].op == "JUMP_BACKWARD" || in[(size_t)kk2].op == "JUMP_BACKWARD_NO_INTERRUPT")
+                && ct(in[(size_t)kk2].target) == fh) {
+            lend = kk2;
         }
         block(nst, lend, out, ind + 1);
         loops.pop_back();
-        if (out.size() == mark) out.push_back(pad(ind + 1) + "pass");
-        next = fend + 2;
+        if (out.size() == mark) out.push_back(padIndent(ind + 1) + "pass");
+        next = fend + 1;
+        if (brk != -1) {
+            int ee = T(brk);
+            int es = fend + 1;
+            while (es < ee && (in[(size_t)es].op == "END_FOR" || in[(size_t)es].op == "POP_ITER")) es++;
+            if (ee > es) {
+                out.push_back(padIndent(ind) + "else:");
+                size_t em = out.size();
+                block(es, ee, out, ind + 1);
+                if (out.size() == em) out.push_back(padIndent(ind + 1) + "pass");
+            }
+            next = ee;
+            return true;
+        }
+        if (next < end && in[(size_t)next].op == "POP_TOP") next++;
     } else {
         block(nst, end, out, ind + 1);
         loops.pop_back();
-        if (out.size() == mark) out.push_back(pad(ind + 1) + "pass");
+        if (out.size() == mark) out.push_back(padIndent(ind + 1) + "pass");
         next = end;
     }
     return true;

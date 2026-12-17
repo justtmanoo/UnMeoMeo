@@ -1,6 +1,5 @@
 #include "legmodel.hpp"
 #include "../opcodemap/instrdecode.hpp"
-#include <algorithm>
 #include <set>
 
 namespace unmeo {
@@ -484,11 +483,4 @@ int LegFn::idx(long long off) const {
     auto it = offsetIndex.find((int)off);
     return it == offsetIndex.end() ? -1 : it->second;
 }
-
-bool LegFn::hasIdx(long long off) const { return offsetIndex.count((int)off) > 0; }
-
-const LegOp* LegFn::op(long long i) const {
-    return i >= 0 && i < (long long)ops.size() ? &ops[(size_t)i] : nullptr;
-}
-
 }

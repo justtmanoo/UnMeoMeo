@@ -29,7 +29,6 @@ struct Tok {
     size_t endpos;
 
     Tok();
-    Tok(TokKind k, const std::string& t, const std::string& v, int ln, int c);
 };
 
 class Lexer {
@@ -37,7 +36,6 @@ public:
     explicit Lexer(const std::string& src);
     std::vector<Tok> run();
     bool failed;
-    const std::string& source() const;
 
 private:
     std::string src_;
@@ -48,8 +46,8 @@ private:
     int depth_;
 
     int peekCh(size_t ahead);
-    bool startsIdentifier(char c);
-    bool continuesIdentifier(char c);
+    bool startsIdentifier(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80; }
+    bool continuesIdentifier(char c) { return startsIdentifier(c) || (c >= '0' && c <= '9'); }
     void emit(TokKind k, const std::string& t, const std::string& v, int ln, int c, size_t p, size_t e);
     bool lineIsBlank(size_t p);
     void skipToEndOfLine();
@@ -61,6 +59,5 @@ private:
     bool isStrPrefix(const std::string& t);
 };
 
-std::string pyJoin(const std::vector<std::string>& parts, const std::string& sep);
 
 }

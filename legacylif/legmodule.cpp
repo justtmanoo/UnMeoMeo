@@ -3,8 +3,6 @@
 #include "legjunk.hpp"
 #include "../evalmini/aliasfold.hpp"
 #include "../rendereng/blockgen.hpp"
-#include <algorithm>
-#include <set>
 
 namespace unmeo {
 
@@ -18,10 +16,10 @@ std::string renderFunctionAny(const std::shared_ptr<PyCode>& code, int isMethod)
     return renderFunctionLegacy(code, isMethod);
 }
 
-std::string renderClassAny(const std::shared_ptr<PyCode>& cls) {
+std::string renderClassAny(const std::shared_ptr<PyCode>& cls, const std::string& bases) {
     const AliasState* al = legacyAliasState();
     if (al) {
-        std::string txt = renderClassV2(cls, cls->name, *al);
+        std::string txt = renderClassV2(cls, cls->name, *al, bases);
         if (!txt.empty() && txt.find("??") == std::string::npos && txt.find("NULL(") == std::string::npos) return txt;
     }
     return renderClassLegacy(cls);
@@ -36,13 +34,30 @@ std::string legacyModuleText(const std::shared_ptr<PyCode>& code) {
     std::vector<std::tuple<int, std::string, std::string>> items;
     for (auto& t : collectModuleStmts(code)) items.push_back({t.first, "stmt", t.second});
     std::map<const PyCode*, int> defOps;
+    std::map<const PyCode*, std::string> classBases;
     std::shared_ptr<PyCode> pend;
+    bool sawNameConst = false;
+    std::string pendBases;
     for (size_t j = 0; j < ins.size(); j++) {
         const LegOp& o = ins[j];
-        if (o.opname == "LOAD_CONST" && o.argval.isCode()) pend = o.argval.code;
-        else if ((o.opname == "STORE_NAME" || o.opname == "STORE_GLOBAL") && pend) {
+        if (o.opname == "LOAD_CONST" && o.argval.isCode()) {
+            pend = o.argval.code;
+            sawNameConst = false;
+            pendBases.clear();
+        } else if (pend && !sawNameConst && o.opname == "LOAD_CONST" && o.argval.isStr()) {
+            sawNameConst = true;
+        } else if (pend && sawNameConst && (o.opname == "LOAD_NAME" || o.opname == "LOAD_GLOBAL")) {
+            std::string bn = o.argval.isStr() ? o.argval.s : std::string();
+            if (!bn.empty() && bn != "object" && bn != "__name__") {
+                if (!pendBases.empty()) pendBases += ", ";
+                pendBases += bn;
+            }
+        } else if ((o.opname == "STORE_NAME" || o.opname == "STORE_GLOBAL") && pend) {
             if (!defOps.count(pend.get())) defOps[pend.get()] = (int)j;
+            if (!pendBases.empty()) classBases[pend.get()] = pendBases;
             pend.reset();
+            sawNameConst = false;
+            pendBases.clear();
         }
     }
     for (auto& k : code->consts) {
@@ -75,7 +90,8 @@ std::string legacyModuleText(const std::shared_ptr<PyCode>& code) {
             for (auto& k : code->consts) {
                 if (!k.isCode() || k.code->name != std::get<2>(it)) continue;
                 if (isDecodeHolderDef(k.code) || isRuntimeDrop(k.code->name) || looksJunkName(k.code->name) || startsWithStr(k.code->name, "<")) continue;
-                if (isClassBody(k.code)) parts.push_back(renderClassAny(k.code));
+                std::string cb = classBases.count(k.code.get()) ? classBases[k.code.get()] : std::string();
+                if (isClassBody(k.code)) parts.push_back(renderClassAny(k.code, cb));
                 else parts.push_back(renderFunctionAny(k.code, -1));
                 break;
             }

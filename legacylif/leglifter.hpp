@@ -26,7 +26,6 @@ struct Lifter {
     explicit Lifter(LegFn* f);
 
     void detectLoops();
-    int findIdx(long long off) const;
     LegValPtr pop();
     void push(LegValPtr v);
     LegValPtr decodeOpConst(const LegOp& o);

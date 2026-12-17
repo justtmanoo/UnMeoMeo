@@ -811,90 +811,35 @@ private:
         return n;
     }
 
-    NodePtr parseBitor() {
-        NodePtr e = parseBitxor();
-        while (atOp("|")) {
-            NodePtr n = std::make_shared<Node>(NBinOp);
-            n->s0 = e->s0;
-            n->left = e;
-            n->op = "|";
-            advance();
-            n->right = parseBitxor();
-            endSpan(n);
-            e = n;
+    const char* binOpAt(int level) const {
+        static const char* const lv[7][5] = {
+            {"|", nullptr, nullptr, nullptr, nullptr},
+            {"^", nullptr, nullptr, nullptr, nullptr},
+            {"&", nullptr, nullptr, nullptr, nullptr},
+            {"<<", ">>", nullptr, nullptr, nullptr},
+            {"+", "-", nullptr, nullptr, nullptr},
+            {"*", "/", "//", "%", "@"},
+        };
+        if (level < 1 || level > 6) return nullptr;
+        for (int k = 0; k < 5; k++) {
+            const char* o = lv[level][k];
+            if (o && atOp(o)) return o;
         }
-        return e;
+        return nullptr;
     }
 
-    NodePtr parseBitxor() {
-        NodePtr e = parseBitand();
-        while (atOp("^")) {
+    NodePtr binChain(int level) {
+        if (level > 6) return parseFactor();
+        NodePtr e = binChain(level + 1);
+        for (;;) {
+            const char* op = binOpAt(level);
+            if (!op) break;
             NodePtr n = std::make_shared<Node>(NBinOp);
             n->s0 = e->s0;
             n->left = e;
-            n->op = "^";
+            n->op = op;
             advance();
-            n->right = parseBitand();
-            endSpan(n);
-            e = n;
-        }
-        return e;
-    }
-
-    NodePtr parseBitand() {
-        NodePtr e = parseShift();
-        while (atOp("&")) {
-            NodePtr n = std::make_shared<Node>(NBinOp);
-            n->s0 = e->s0;
-            n->left = e;
-            n->op = "&";
-            advance();
-            n->right = parseShift();
-            endSpan(n);
-            e = n;
-        }
-        return e;
-    }
-
-    NodePtr parseShift() {
-        NodePtr e = parseArith();
-        while (atOp("<<") || atOp(">>")) {
-            NodePtr n = std::make_shared<Node>(NBinOp);
-            n->s0 = e->s0;
-            n->left = e;
-            n->op = cur().text;
-            advance();
-            n->right = parseArith();
-            endSpan(n);
-            e = n;
-        }
-        return e;
-    }
-
-    NodePtr parseArith() {
-        NodePtr e = parseTerm();
-        while (atOp("+") || atOp("-")) {
-            NodePtr n = std::make_shared<Node>(NBinOp);
-            n->s0 = e->s0;
-            n->left = e;
-            n->op = cur().text;
-            advance();
-            n->right = parseTerm();
-            endSpan(n);
-            e = n;
-        }
-        return e;
-    }
-
-    NodePtr parseTerm() {
-        NodePtr e = parseFactor();
-        while (atOp("*") || atOp("/") || atOp("//") || atOp("%") || atOp("@")) {
-            NodePtr n = std::make_shared<Node>(NBinOp);
-            n->s0 = e->s0;
-            n->left = e;
-            n->op = cur().text;
-            advance();
-            n->right = parseFactor();
+            n->right = binChain(level + 1);
             endSpan(n);
             e = n;
         }
@@ -928,6 +873,8 @@ private:
         }
         return e;
     }
+
+    NodePtr parseBitor() { return binChain(1); }
 
     NodePtr parseAwaitUnary() {
         if (atName("await")) {
@@ -1314,11 +1261,6 @@ ParseResult parsePythonModule(const std::string& src) {
     }
     return r;
 }
-
-std::string nodeSourceText(const NodePtr& n) {
-    return n ? n->text : "";
-}
-
 static std::string cmpOpName(const std::string& op) {
     if (op == "==") return "Eq";
     if (op == "!=") return "NotEq";

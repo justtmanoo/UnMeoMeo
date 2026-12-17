@@ -2,19 +2,6 @@
 #include <algorithm>
 
 namespace unmeo {
-
-std::string strToUpper(const std::string& s) {
-    std::string r = s;
-    for (auto& c : r) if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-    return r;
-}
-
-std::string strToLower(const std::string& s) {
-    std::string r = s;
-    for (auto& c : r) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-    return r;
-}
-
 std::string strStrip(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
     if (a == std::string::npos) return "";

@@ -1,4 +1,5 @@
 #include "blockgen.hpp"
+#include <cstdlib>
 #include "../evalmini/aliasfold.hpp"
 
 namespace unmeo {
@@ -43,6 +44,14 @@ BlockGen::BlockGen(const std::vector<Ins>& in, std::vector<char>& sk,
             for (auto& e : ents) head = std::min(head, e.start);
             int mx = ents[0].end;
             for (auto& e : ents) mx = std::max(mx, e.end);
+            bool onlyCleanup = true;
+            for (auto& e : exctab) {
+                if ((long long)e.start < (long long)head || (long long)e.start >= (long long)mx) continue;
+                if (T(e.target) == chain[0]) continue;
+                onlyCleanup = false;
+                break;
+            }
+            if (onlyCleanup && chain.size() == 1 && hd[chain[0]].finally) continue;
             TryHead info;
             info.end = mx;
             info.handler = chain[0];
@@ -58,6 +67,77 @@ BlockGen::BlockGen(const std::vector<Ins>& in, std::vector<char>& sk,
                     headOrder.push_back((long long)in[(size_t)ha].off);
                 }
             }
+        }
+    }
+    {
+        std::map<int, int> realH;
+        auto isCleanup = [&](int t) {
+            int k = t;
+            while (k < (int)in.size()) {
+                const std::string& op = in[(size_t)k].op;
+                if (op == "EXTENDED_ARG" || op == "NOT_TAKEN" || op == "NOP" || op == "SWAP"
+                        || op == "POP_TOP" || op == "PUSH_EXC_INFO" || op == "COPY" || op == "POP_EXCEPT") {
+                    k++;
+                    continue;
+                }
+                return op == "RERAISE";
+            }
+            return false;
+        };
+        for (auto& e : exctab) {
+            int t = T(e.target);
+            if (t < 0) continue;
+            if (realH.count(t)) continue;
+            int cur = t;
+            (void)0;
+            for (int guard = 0; guard < 16; guard++) {
+                if (!isCleanup(cur)) break;
+                int nxt = -1;
+                for (auto& e2 : exctab) {
+                    if (!((long long)e2.start <= (long long)in[(size_t)cur].off
+                          && (long long)in[(size_t)cur].off < (long long)e2.end)) continue;
+                    int ti = T(e2.target);
+                    if (ti < 0 || ti == cur) continue;
+                    nxt = ti;
+                }
+                if (nxt < 0) break;
+                cur = nxt;
+            }
+            realH[t] = cur;
+        }
+        std::map<int, std::pair<long long, long long>> span;
+        for (auto& e : exctab) {
+            int t = T(e.target);
+            if (t < 0) continue;
+            int rh = realH.count(t) ? realH[t] : t;
+            auto it2 = span.find(rh);
+            if (it2 == span.end()) span[rh] = {(long long)e.start, (long long)e.end};
+            else {
+                if ((long long)e.start < it2->second.first) it2->second.first = e.start;
+                if ((long long)e.end > it2->second.second) it2->second.second = e.end;
+            }
+        }
+        for (auto it2 = tryHeads.begin(); it2 != tryHeads.end();) {
+            bool drop = false;
+            auto sp = span.find(it2->second.handler);
+            if (sp != span.end() && it2->first > sp->second.first && it2->first < sp->second.second) drop = true;
+            if (realH.count(it2->second.handler) && realH[it2->second.handler] != it2->second.handler) drop = true;
+            if (drop) it2 = tryHeads.erase(it2);
+            else ++it2;
+        }
+        for (auto& sp : span) {
+            int rh = sp.first;
+            if (!hd.count(rh)) continue;
+            long long hs = sp.second.first;
+            bool have = false;
+            for (auto& kv : tryHeads) if (kv.second.handler == rh) have = true;
+            if (have) continue;
+            TryHead info;
+            info.end = (int)sp.second.second;
+            info.handler = rh;
+            info.finally = hd[rh].finally;
+            tryHeads[hs] = info;
+            headOrder.push_back(hs);
         }
     }
     for (auto& kv : tryHeads) h2try[kv.second.handler] = kv.first;
@@ -122,6 +202,28 @@ int BlockGen::jumpOnlyRun(int k, int end) const {
         return k;
     }
     return end;
+}
+
+bool BlockGen::isLoopExit(long long off) const {
+    const std::vector<Ins>& in = *ins;
+    long long to = ct(off);
+    for (auto& lr : loops) {
+        long long eo = ct(lr.end);
+        if (to == eo) return true;
+        if (to > eo) {
+            int a = T(eo);
+            int b = T(to);
+            bool only = a != -1 && b > a;
+            for (int q = a; only && q < b; q++) {
+                const std::string& qo = in[(size_t)q].op;
+                if (qo == "END_FOR" || qo == "POP_TOP" || qo == "POP_ITER" || qo == "NOP" || qo == "NOT_TAKEN"
+                        || qo == "EXTENDED_ARG" || qo == "END_SEND") continue;
+                only = false;
+            }
+            if (only) return true;
+        }
+    }
+    return false;
 }
 
 std::vector<std::string> indentLines(const std::vector<std::string>& lines, int ind) {

@@ -1,20 +1,14 @@
 #include "stacksim.hpp"
 
 namespace unmeo {
-
-static std::vector<std::string> splitStoreNames(const std::string& ar) {
-    std::vector<std::string> out;
-    size_t p = 0;
-    while (p <= ar.size()) {
-        size_t c = ar.find(',', p);
-        std::string piece = (c == std::string::npos) ? ar.substr(p) : ar.substr(p, c - p);
-        size_t a = piece.find_first_not_of(' ');
-        size_t b = piece.find_last_not_of(' ');
-        if (a != std::string::npos) out.push_back(piece.substr(a, b - a + 1));
-        if (c == std::string::npos) break;
-        p = c + 1;
+static std::string starJoin(const std::vector<std::string>& v, int star) {
+    std::string s;
+    for (size_t k = 0; k < v.size(); k++) {
+        if (k) s += ", ";
+        if ((int)k == star) s += "*";
+        s += v[k];
     }
-    return out;
+    return s;
 }
 
 static bool junkTgt(const std::string& nm) {
@@ -27,7 +21,8 @@ int StackSim::handleStore(int i, int end) {
     const std::string& op = o.op;
     const std::string& ar = o.argrepr;
     if (op == "STORE_FAST_LOAD_FAST" || op == "STORE_FAST_STORE_FAST") {
-        std::vector<std::string> names = splitStoreNames(ar);
+        std::vector<std::string> names;
+        splitCommaTrim(ar, names);
         if (pendingActive) {
             if (op == "STORE_FAST_STORE_FAST") {
                 for (auto& nn : names) if (!junkTgt(nn)) pendingTargets.push_back(nn);
@@ -35,8 +30,9 @@ int StackSim::handleStore(int i, int end) {
                 pendingTargets.push_back(names[0]);
             }
             if ((int)pendingTargets.size() >= pendingCount) {
-                emit(joinNames(pendingTargets) + " = " + pendingExpr);
+                emit(starJoin(pendingTargets, pendingStar) + " = " + pendingExpr);
                 pendingActive = false;
+                pendingStar = -1;
             }
             return i + 1;
         }
@@ -53,14 +49,26 @@ int StackSim::handleStore(int i, int end) {
         }
         return i + 1;
     }
+    if (op == "UNPACK_EX") {
+        int before = (int)o.arg & 0xFF;
+        int after = ((int)o.arg >> 8) & 0xFF;
+        std::string v = rvText(pop(), *al);
+        pendingActive = true;
+        pendingCount = before + 1 + after;
+        pendingExpr = v;
+        pendingStar = before;
+        pendingTargets.clear();
+        return i + 1;
+    }
     if (op == "STORE_NAME" || op == "STORE_GLOBAL" || op == "STORE_FAST") {
         RVal v = pop();
         std::string nm = rn(renName(o.nameval, *al));
         if (pendingActive) {
             if (!junkTgt(nm)) pendingTargets.push_back(nm);
             if ((int)pendingTargets.size() >= pendingCount) {
-                emit(joinNames(pendingTargets) + " = " + pendingExpr);
+                emit(starJoin(pendingTargets, pendingStar) + " = " + pendingExpr);
                 pendingActive = false;
+                pendingStar = -1;
             }
             return i + 1;
         }
@@ -111,15 +119,17 @@ int StackSim::handleStore(int i, int end) {
     }
     if (op == "STORE_ATTR") {
         std::string obj = rvText(pop(), *al);
-        std::string val = rvText(pop(), *al);
-        emit(obj + "." + o.nameval + " = " + val);
+        RVal v = pop();
+        if (v.isKind("AUG")) emit(obj + "." + o.nameval + " " + v.extra[0] + "= " + v.extra[1]);
+        else emit(obj + "." + o.nameval + " = " + rvText(v, *al));
         return i + 1;
     }
     if (op == "STORE_SUBSCR") {
         std::string key = rvText(pop(), *al);
         std::string cnt = rvText(pop(), *al);
-        std::string val = rvText(pop(), *al);
-        emit(cnt + "[" + key + "] = " + val);
+        RVal v = pop();
+        if (v.isKind("AUG")) emit(cnt + "[" + key + "] " + v.extra[0] + "= " + v.extra[1]);
+        else emit(cnt + "[" + key + "] = " + rvText(v, *al));
         return i + 1;
     }
     if (op == "STORE_SLICE") {

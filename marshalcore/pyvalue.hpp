@@ -60,17 +60,13 @@ struct DictVal {
 };
 std::string pyRepr(const Value& v);
 std::string pyEscapeStr(const std::string& s);
-std::string pyTypeStr(const Value& v);
 bool valEqual(const Value& a, const Value& b);
 long long utfLen(const std::string& s);
 std::string utfAt(const std::string& s, long long idx);
 
 struct PyCode {
     int argcount;
-    int posonly;
     int kwonly;
-    int nlocals;
-    int stacksize;
     int flags;
     std::vector<unsigned char> bytecode;
     std::vector<unsigned char> exctable;
@@ -80,13 +76,10 @@ struct PyCode {
     std::vector<std::string> freevars;
     std::vector<std::string> cellvars;
     std::vector<std::string> localsplus;
-    std::vector<unsigned char> kinds;
     std::string filename;
     std::string name;
     std::string qualname;
-    int firstlineno;
     int minor;
-    bool isModern;
 
     PyCode();
     int coArgc() const;
@@ -94,8 +87,6 @@ struct PyCode {
     bool coVarkw() const;
 };
 
-std::shared_ptr<PyCode> findQual(const std::shared_ptr<PyCode>& root, const std::string& qual);
 void walkCodes(const std::shared_ptr<PyCode>& root, std::vector<std::shared_ptr<PyCode>>& out);
-void collectAllConsts(const std::shared_ptr<PyCode>& root, std::vector<std::shared_ptr<PyCode>>& out);
 
 }

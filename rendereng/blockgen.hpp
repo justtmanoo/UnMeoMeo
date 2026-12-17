@@ -6,7 +6,6 @@
 #include <map>
 #include <algorithm>
 #include <tuple>
-#include <map>
 
 namespace unmeo {
 
@@ -31,6 +30,7 @@ struct BlockGen {
     std::unordered_map<long long, std::tuple<long long, int, int>> finTries;
     std::vector<RVal> neCarry;
     bool hasCarry;
+    bool funcScope = false;
     const AliasState* al;
 
     BlockGen(const std::vector<Ins>& in, std::vector<char>& sk,
@@ -45,6 +45,8 @@ struct BlockGen {
     std::string tryMergeChain(int i, int te);
     int mergePj2(int i, int te);
     int jumpOnlyRun(int k, int end) const;
+    bool lambdaHeadsJump(int j, int end);
+    bool isLoopExit(long long off) const;
     void renderExcept(int i, int end, std::vector<std::string>& out, int ind, int& next);
     bool renderTryHead(int i, int end, std::vector<std::string>& out, int ind, int& next);
     bool renderDefSplice(int i, int end, std::vector<std::string>& out, int ind, int& next);
@@ -65,7 +67,9 @@ struct RenderNames {
 extern RenderNames gRenNames;
 
 std::string renderFunctionV2(const std::shared_ptr<PyCode>& code, const std::string& name, bool isMethod, const AliasState& al);
-std::string renderClassV2(const std::shared_ptr<PyCode>& cls, const std::string& name, const AliasState& al);
+std::string renderClassV2(const std::shared_ptr<PyCode>& cls, const std::string& name, const AliasState& al,
+                          const std::string& bases);
+void indexDefaults(const std::shared_ptr<PyCode>& root, const AliasState& al);
 std::vector<std::string> renderModuleV2(const std::shared_ptr<PyCode>& code, const AliasState& al);
 
 }

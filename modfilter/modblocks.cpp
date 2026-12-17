@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "modfilter.hpp"
 #include "machdetect.hpp"
 #include "modfilterinternal.hpp"
@@ -5,7 +6,6 @@
 #include "../opcodemap/instrdecode.hpp"
 #include "../evalmini/strops.hpp"
 #include "../rendereng/blockgen.hpp"
-#include <sstream>
 
 namespace unmeo {
 
@@ -87,27 +87,24 @@ std::set<std::string> machineryRun(const std::shared_ptr<PyCode>& module, const 
         events.push_back({nm, kind});
     }
     std::vector<std::string> run;
-    for (auto& ev : events) {
-        if (ev.second == "import") {
-            if (!run.empty()) {
-                for (auto& r : run) if (seeds.count(r)) {
-                    for (auto& q : run) machinery.insert(q);
-                    break;
-                }
-                run.clear();
+    auto closeRun = [&]() {
+        if (run.empty()) return;
+        size_t lastSeed = 0;
+        bool any = false;
+        for (size_t q = 0; q < run.size(); q++) {
+            if (seeds.count(run[q])) {
+                lastSeed = q + 1;
+                any = true;
             }
-        } else if (ev.second == "loop") {
-            continue;
-        } else {
-            run.push_back(ev.first);
         }
+        if (any) for (size_t q = 0; q < lastSeed; q++) machinery.insert(run[q]);
+        run.clear();
+    };
+    for (auto& ev : events) {
+        if (ev.second == "import" || ev.second == "loop") closeRun();
+        else run.push_back(ev.first);
     }
-    if (!run.empty()) {
-        for (auto& r : run) if (seeds.count(r)) {
-            for (auto& q : run) machinery.insert(q);
-            break;
-        }
-    }
+    closeRun();
     return machinery;
 }
 
@@ -260,7 +257,7 @@ std::vector<std::string> filterModuleLines(const std::vector<std::string>& lines
                 break;
             }
         }
-        if (hit) continue;
+        if (hit) { continue; }
         if (regexMatch(wc + "+\\s*=\\s*eval\\(", s)) continue;
         if (regexSearch("\\[globals\\(\\)\\]\\s*=", txt)) {
             if (hasM) selfread.insert(m1);
@@ -282,8 +279,8 @@ std::vector<std::string> filterModuleLines(const std::vector<std::string>& lines
             if (hasM) selfread.insert(m1);
             continue;
         }
-        if (hasCjkText(txt)) continue;
-        if (txt.find("??") != std::string::npos) continue;
+        if (hasCjkCode(txt)) { continue; }
+        if (txt.find("??") != std::string::npos) { continue; }
         std::vector<std::string> blk2;
         for (auto& ln : blk) blk2.push_back(replaceText(ln, std::string("??"), std::string("_NeU_")));
         for (auto& ln : blk2) {
@@ -302,6 +299,14 @@ std::vector<std::string> filterModuleLines(const std::vector<std::string>& lines
             if (allPass(f->body) && branchesPass(f->orelse)) {
                 std::string ct = nodeDumpText(f->test) + " " + s;
                 if (regexSearch("str\\(|__import__|_author|_phtuankiet|_obf|id='_'\\)|\\b_ \\b|_NeU_|\\bj\\b", ct)) continue;
+                std::vector<NodePtr> tn;
+                walkNodes(f->test, tn);
+                bool named = false;
+                for (auto& x : tn) {
+                    if (!x || x->kind != NName) continue;
+                    if (x->name != "True" && x->name != "False" && x->name != "None") named = true;
+                }
+                if (!named) continue;
             }
         }
         if (parsed && bt->body.size() == 1 && bt->body[0]->kind == NFor) {
@@ -322,122 +327,6 @@ std::vector<std::string> filterModuleLines(const std::vector<std::string>& lines
     bool treeOk = parseBlockTree(joinLines(out, "\n"), tree);
     if (!treeOk) return out;
     if (tree->body.size() != kept.size()) return out;
-    std::vector<NodePtr>& nodes = tree->body;
-    std::vector<std::set<std::string>> defs, loads, fnloads;
-    for (auto& node : nodes) {
-        ScopeAnalysis a = analyzeTopNode(node);
-        defs.push_back(a.defs);
-        loads.push_back(a.loads);
-        fnloads.push_back(a.fnloads);
-    }
-    std::vector<int> seed;
-    for (size_t k = 0; k < nodes.size(); k++) {
-        NodePtr node = nodes[k];
-        bool is = false;
-        if (node->kind == NImportFrom && startsWith(node->module, "requests.")) is = true;
-        if (node->kind == NImport) {
-            for (auto& a : node->names) if (startsWith(a->name, "requests.")) is = true;
-        }
-        if (node->kind == NClassDef) is = true;
-        if (is) seed.push_back((int)k);
-    }
-    if (!seed.empty()) {
-        std::set<int> closure(seed.begin(), seed.end());
-        std::set<std::string> allLoads, allDefs;
-        for (size_t k = 0; k < nodes.size(); k++) {
-            for (auto& x : loads[k]) allLoads.insert(x);
-            for (auto& x : fnloads[k]) allLoads.insert(x);
-            for (auto& x : defs[k]) allDefs.insert(x);
-        }
-        std::set<std::string> bnames = builtinsNames();
-        std::set<std::string> wild;
-        for (auto& x : allLoads) if (!allDefs.count(x) && !bnames.count(x)) wild.insert(x);
-        bool changed = true;
-        while (changed) {
-            changed = false;
-            std::set<std::string> cdefs;
-            for (int x : closure) for (auto& d : defs[(size_t)x]) cdefs.insert(d);
-            for (size_t k = 0; k < nodes.size(); k++) {
-                if (closure.count((int)k)) continue;
-                std::set<std::string> ld;
-                for (auto& x : loads[k]) ld.insert(x);
-                for (auto& x : fnloads[k]) ld.insert(x);
-                if (ld.empty()) continue;
-                bool subset = true, inter = false;
-                for (auto& x : ld) {
-                    if (!bnames.count(x) && !cdefs.count(x) && !wild.count(x)) subset = false;
-                    if (cdefs.count(x)) inter = true;
-                }
-                if (subset && inter) {
-                    closure.insert((int)k);
-                    changed = true;
-                    break;
-                }
-            }
-        }
-        std::set<int> dead;
-        bool changed3 = true;
-        while (changed3) {
-            changed3 = false;
-            std::set<int> gone = closure;
-            for (int x : dead) gone.insert(x);
-            for (size_t k = 0; k < nodes.size(); k++) {
-                if (gone.count((int)k)) continue;
-                NodePtr node = nodes[k];
-                if (node->kind == NAssign) {
-                    std::set<std::string> mydefs;
-                    for (auto& d : defs[k]) if (d != "_") mydefs.insert(d);
-                    if (mydefs.empty()) continue;
-                    bool live = false;
-                    for (size_t m = 0; m < nodes.size(); m++) {
-                        if (m == k || gone.count((int)m)) continue;
-                        for (auto& d : mydefs) if (loads[m].count(d) || fnloads[m].count(d)) {
-                            live = true;
-                            break;
-                        }
-                        if (live) break;
-                    }
-                    if (!live) {
-                        dead.insert((int)k);
-                        changed3 = true;
-                    }
-                    continue;
-                }
-                if (node->kind == NFunctionDef || node->kind == NAsyncFunctionDef) {
-                    std::string myname = node->name;
-                    bool referenced = false;
-                    for (size_t m2 = 0; m2 < nodes.size(); m2++) {
-                        if (m2 == k) continue;
-                        if (loads[m2].count(myname) || fnloads[m2].count(myname)) referenced = true;
-                    }
-                    if (referenced) continue;
-                    bool wildHit = false;
-                    for (auto& x : loads[k]) if (wild.count(x)) wildHit = true;
-                    for (auto& x : fnloads[k]) if (wild.count(x)) wildHit = true;
-                    if (!wildHit) continue;
-                    dead.insert((int)k);
-                    changed3 = true;
-                }
-            }
-        }
-        std::set<std::string> outside;
-        for (size_t k = 0; k < nodes.size(); k++) {
-            if (closure.count((int)k) || dead.count((int)k)) continue;
-            for (auto& x : loads[k]) outside.insert(x);
-            for (auto& x : fnloads[k]) outside.insert(x);
-        }
-        std::set<std::string> cdefs;
-        for (int x : closure) for (auto& d : defs[(size_t)x]) cdefs.insert(d);
-        bool collide = false;
-        for (auto& x : cdefs) if (outside.count(x)) collide = true;
-        if (!collide) {
-            std::vector<std::vector<std::string>> kept2;
-            for (size_t k = 0; k < kept.size(); k++) if (!closure.count((int)k) && !dead.count((int)k)) kept2.push_back(kept[k]);
-            kept = kept2;
-            out.clear();
-            for (auto& blk : kept) for (auto& l : blk) out.push_back(l);
-        }
-    }
     out = fixOrphanHeaders(out);
     out = deadImportSweep(out, kept);
     out = fixOrphanHeaders(out);

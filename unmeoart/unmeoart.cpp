@@ -87,11 +87,6 @@ static std::string mixPlain(const std::vector<std::string>& colors) {
     snprintf(buf, sizeof(buf), "%d;%d;%d", pyRound((double)r / (double)n), pyRound((double)g / (double)n), pyRound((double)b / (double)n));
     return buf;
 }
-
-std::string mixStatic(const std::vector<std::string>& colors) {
-    return "\x1b[38;2;" + mixPlain(colors) + "m";
-}
-
 std::vector<std::string> mixDynamic(const std::vector<std::string>& colors) {
     std::vector<std::array<std::string, 2>> pairs;
     for (size_t q = 0; q < colors.size(); q++) {

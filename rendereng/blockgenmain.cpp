@@ -1,30 +1,8 @@
 #include "blockgen.hpp"
+#include <cstdlib>
 #include "../evalmini/lambdadecode.hpp"
 
 namespace unmeo {
-
-static std::string pad(int ind) {
-    std::string s;
-    for (int k = 0; k < ind; k++) s += "    ";
-    return s;
-}
-
-static Value lambdaValOf(const std::shared_ptr<PyCode>& c, const AliasState& al) {
-    Value v = decodeLambda(c, 0, const_cast<AliasState*>(&al));
-    if (!isJunkValue(v)) return v;
-    EvalEnv env;
-    env.aliases = const_cast<AliasState*>(&al);
-    for (auto& kv : al.globalValues) env.global()[kv.first] = kv.second;
-    EvalResult r = evalStatic(c, {}, env);
-    if (!r.ok) return makeJunk();
-    return r.val;
-}
-
-static bool isJunkName(const std::string& s) {
-    return !s.empty() && isCjkText(s);
-}
-
-
 void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
     const std::vector<Ins>& in = *ins;
     std::vector<char>& sk = *skip;
@@ -89,7 +67,8 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
                         continue;
                     }
                     if (startsWith(in[(size_t)kk].op, "STORE_") || in[(size_t)kk].op == "POP_TOP" || in[(size_t)kk].op == "JUMP_FORWARD"
-                            || in[(size_t)kk].op == "JUMP_BACKWARD" || in[(size_t)kk].op == "RETURN_VALUE") {
+                            || in[(size_t)kk].op == "JUMP_BACKWARD" || in[(size_t)kk].op == "RETURN_VALUE"
+                            || handlers->count(kk) || in[(size_t)kk].op == "PUSH_EXC_INFO" || in[(size_t)kk].op == "POP_EXCEPT") {
                         exprOnly = false;
                         break;
                     }
@@ -110,12 +89,12 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
                         got = false;
                     }
                     if (got && val.find("??") == std::string::npos) {
-                        out.push_back(pad(ind) + "try:");
-                        out.push_back(pad(ind + 1) + "return " + val);
-                        out.push_back(pad(ind) + "finally:");
+                        out.push_back(padIndent(ind) + "try:");
+                        out.push_back(padIndent(ind + 1) + "return " + val);
+                        out.push_back(padIndent(ind) + "finally:");
                         size_t mark = out.size();
                         block(bi, fb, out, ind + 1);
-                        if (out.size() == mark) out.push_back(pad(ind + 1) + "pass");
+                        if (out.size() == mark) out.push_back(padIndent(ind + 1) + "pass");
                         int i2 = ridx + 1;
                         while (i2 < end) {
                             if (sk[(size_t)i2] || in[(size_t)i2].op == "EXTENDED_ARG" || in[(size_t)i2].op == "NOT_TAKEN" || in[(size_t)i2].op == "NOP"
@@ -146,6 +125,40 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
         }
         const Ins& o = in[(size_t)i];
         const std::string& op = o.op;
+        if (op == "GET_ITER") {
+            int nx = i;
+            if (renderFor(i, end, out, ind, nx)) {
+                i = nx;
+                continue;
+            }
+        }
+        if (op == "JUMP_BACKWARD" && !loops.empty()) {
+            bool isHead = false;
+            for (auto& lr : loops) if (ct(o.target) == lr.head) isHead = true;
+            if (isHead) {
+                out.push_back(padIndent(ind) + "continue");
+                i++;
+                continue;
+            }
+        }
+        if (op == "JUMP_FORWARD" && !loops.empty() && isLoopExit(o.target)) {
+            out.push_back(padIndent(ind) + "break");
+            i++;
+            continue;
+        }
+        if (op == "POP_TOP" && !loops.empty()) {
+            int q = i + 1;
+            while (q < end && (in[(size_t)q].op == "EXTENDED_ARG" || in[(size_t)q].op == "NOT_TAKEN" || in[(size_t)q].op == "NOP")) q++;
+            if (q < end && in[(size_t)q].op == "JUMP_FORWARD" && isLoopExit(in[(size_t)q].target)) {
+                out.push_back(padIndent(ind) + "break");
+                i = q + 1;
+                continue;
+            }
+        }
+        if (isSkipOp(op)) {
+            i++;
+            continue;
+        }
         int next = i;
         if (renderTryHead(i, end, out, ind, next)) {
             i = next;
@@ -157,14 +170,17 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
             i = nx;
             continue;
         }
+        int noneRet = 0;
         if (op == "LOAD_CONST" && o.constval.isNone() && i + 2 < end
-                && (in[(size_t)i + 1].op == "RETURN_VALUE" || in[(size_t)i + 1].op == "RETURN_CONST")) {
-            int k9 = i + 2;
+                && (in[(size_t)i + 1].op == "RETURN_VALUE" || in[(size_t)i + 1].op == "RETURN_CONST")) noneRet = 2;
+        else if (op == "RETURN_CONST" && o.constval.isNone() && i + 1 < end) noneRet = 1;
+        if (noneRet) {
+            int k9 = i + noneRet;
             while (k9 < end && (in[(size_t)k9].op == "EXTENDED_ARG" || in[(size_t)k9].op == "NOT_TAKEN" || in[(size_t)k9].op == "NOP")) k9++;
             if (k9 < end && in[(size_t)k9].op == "PUSH_EXC_INFO" && handlers->count(k9)) {
                 bool em = h2try.count(k9) && emittedTries.count(k9);
                 if (!em) {
-                    i += 2;
+                    i += noneRet;
                     continue;
                 }
             }
@@ -176,10 +192,16 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
         if (op == "LOAD_BUILD_CLASS") {
             std::shared_ptr<PyCode> bodyCo;
             std::string nm;
+            std::vector<std::string> baseNames;
+            bool sawNm = false;
             int j = i + 1;
             while (j < std::min(i + 24, end)) {
                 const Ins& q = in[(size_t)j];
                 if (q.op == "LOAD_CONST" && q.constval.isCode() && q.constval.code->name != "<lambda>") bodyCo = q.constval.code;
+                else if (q.op == "LOAD_CONST" && q.constval.tag == 4 && !sawNm) sawNm = true;
+                else if (sawNm && (q.op == "LOAD_NAME" || q.op == "LOAD_GLOBAL" || q.op == "LOAD_FAST")) {
+                    baseNames.push_back(renName(q.nameval, *al));
+                }
                 else if (q.op == "CALL" && (q.arg == 2 || q.arg == 3)) {
                     j++;
                     while (j < end && in[(size_t)j].op == "EXTENDED_ARG") j++;
@@ -189,12 +211,18 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
                 j++;
             }
             if (bodyCo && !nm.empty()) {
-                if (isJunkName(nm)) {
+                if (isJunkNameText(nm)) {
                     i = j + 1;
                     continue;
                 }
                 std::vector<std::string> cls;
-                std::string txt = renderClassV2(bodyCo, nm, *al);
+                std::string baseList;
+                for (auto& b : baseNames) {
+                    if (b == "object") continue;
+                    if (!baseList.empty()) baseList += ", ";
+                    baseList += b;
+                }
+                std::string txt = renderClassV2(bodyCo, nm, *al, baseList);
                 size_t p = 0;
                 while (p <= txt.size()) {
                     size_t c = txt.find('\n', p);
@@ -215,27 +243,6 @@ void BlockGen::block(int i, int end, std::vector<std::string>& out, int ind) {
             i = next;
             continue;
         }
-        if (op == "JUMP_BACKWARD") {
-            bool isHead = false;
-            for (auto& lr : loops) if (ct(o.target) == lr.head) isHead = true;
-            if (!loops.empty() && isHead) out.push_back(pad(ind) + "continue");
-            i++;
-            continue;
-        }
-        if (op == "JUMP_FORWARD") {
-            bool isExit = false;
-            for (auto& lr : loops) if (ct(o.target) == lr.end) isExit = true;
-            if (!loops.empty() && isExit) out.push_back(pad(ind) + "break");
-            i++;
-            continue;
-        }
-        if (op == "GET_ITER") {
-            int nx = i;
-            if (renderFor(i, end, out, ind, nx)) {
-                i = nx;
-                continue;
-            }
-        }
         i = linearSegment(i, end, out, ind);
     }
 }
@@ -244,7 +251,7 @@ bool BlockGen::renderWhileTrue(int i, int end, std::vector<std::string>& out, in
     const std::vector<Ins>& in = *ins;
     const Ins& o = in[(size_t)i];
     if (!(o.op == "LOAD_CONST" && o.constval.isCode())) return false;
-    Value v = lambdaValOf(o.constval.code, *al);
+    Value v = lambdaValueOf(o.constval.code, *al);
     int j = i + 1;
     while (j < end && (in[(size_t)j].op == "MAKE_FUNCTION" || in[(size_t)j].op == "PUSH_NULL" || in[(size_t)j].op == "EXTENDED_ARG"
                        || in[(size_t)j].op == "NOP" || in[(size_t)j].op == "NOT_TAKEN")) j++;
@@ -270,11 +277,11 @@ bool BlockGen::renderWhileTrue(int i, int end, std::vector<std::string>& out, in
         k++;
     }
     if (jb == -1) return false;
-    out.push_back(pad(ind) + "while True:");
+    out.push_back(padIndent(ind) + "while True:");
     loops.push_back({headExt, exitT});
     size_t mark = out.size();
     block(j + 1, jb, out, ind + 1);
-    if (out.size() == mark) out.push_back(pad(ind + 1) + "pass");
+    if (out.size() == mark) out.push_back(padIndent(ind + 1) + "pass");
     loops.pop_back();
     next = T(exitT);
     if (next == -1) next = end;

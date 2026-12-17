@@ -44,7 +44,7 @@ RVal rvUnwrap(const RVal& v, const AliasState& al) {
         s += "]";
         return RVal::plain(s);
     }
-    if (v.isKind("LAM") || v.isKind("CALL") || v.isKind("VAL")) {
+    if (v.isKind("LAM") || v.isKind("CALL") || v.isKind("VAL") || v.isKind("CMP") || v.isKind("CP")) {
         return RVal::plain(v.text);
     }
     if (v.isKind("CJK")) {
@@ -145,9 +145,4 @@ std::string rvLit(const Value& v) {
     }
     return pyRepr(v);
 }
-
-bool nameIsJunkTarget(const std::string& nm) {
-    return isCjkText(nm) || nm == "_";
-}
-
 }

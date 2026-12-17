@@ -1,16 +1,10 @@
 #include "instrdecode.hpp"
+#include "../rendereng/rencommon.hpp"
 #include <cstdio>
 
 namespace unmeo {
 
-static bool opIn(const std::string& op, const char* const* lst, int n) {
-    for (int k = 0; k < n; k++) {
-        if (op == lst[k]) return true;
-    }
-    return false;
-}
-
-static std::string intArgRepr(long long v) {
+std::string intArgRepr(long long v) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", v);
     return buf;
@@ -28,7 +22,7 @@ std::string argreprFor(const Ins& x, const PyCode& co, int minor) {
         "END_SEND", "SEND", "YIELD_VALUE", "GET_YIELD_FROM_ITER", "LOAD_FAST_AND_CLEAR",
         "STORE_FAST_MAYBE_NULL", "LOAD_FAST_CHECK", "BEFORE_WITH", "BEFORE_ASYNC_WITH",
         "INSTRUMENTED_RETURN_VALUE", "INTERPRETER_EXIT", "INTRINSIC_1_STAR"};
-    if (opIn(op, kNoneOps, (int)(sizeof(kNoneOps) / sizeof(kNoneOps[0])))) {
+    if (opInList(op, kNoneOps, (int)(sizeof(kNoneOps) / sizeof(kNoneOps[0])))) {
         return "";
     }
     if (op == "LOAD_CONST" || op == "RETURN_CONST" || op == "LOAD_CONST_IMMORTAL"
@@ -40,7 +34,7 @@ std::string argreprFor(const Ins& x, const PyCode& co, int minor) {
         if (x.argint & 1) return "NULL + " + x.nameval;
         return x.nameval;
     }
-    if (op == "LOAD_ATTR") {
+    if (op == "LOAD_ATTR" || op == "LOAD_SUPER_ATTR") {
         if (x.argint & 1) return "NULL|self + " + x.nameval;
         return x.nameval;
     }

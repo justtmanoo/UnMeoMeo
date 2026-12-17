@@ -32,6 +32,5 @@ std::string rvLit(const Value& v);
 std::string pyReprStr(const std::string& s);
 std::string pyReprBytes(const std::vector<unsigned char>& raw);
 std::string pyReprTuple(const std::vector<Value>& items);
-bool nameIsJunkTarget(const std::string& nm);
 
 }

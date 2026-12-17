@@ -4,32 +4,21 @@ namespace unmeo {
 
 Tok::Tok() : kind(TokEnd), line(0), col(0), pos(0), endpos(0) {}
 
-Tok::Tok(TokKind k, const std::string& t, const std::string& v, int ln, int c)
-    : kind(k), text(t), val(v), line(ln), col(c), pos(0), endpos(0) {}
-
 Lexer::Lexer(const std::string& src) : failed(false), src_(src), pos_(0), line_(1), depth_(0) {
     indents_.push_back(0);
 }
-
-const std::string& Lexer::source() const {
-    return src_;
-}
-
 int Lexer::peekCh(size_t ahead) {
     size_t p = pos_ + ahead;
     return p < src_.size() ? (unsigned char)src_[p] : -1;
 }
 
-bool Lexer::startsIdentifier(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80;
-}
-
-bool Lexer::continuesIdentifier(char c) {
-    return startsIdentifier(c) || (c >= '0' && c <= '9');
-}
-
 void Lexer::emit(TokKind k, const std::string& t, const std::string& v, int ln, int c, size_t p, size_t e) {
-    Tok tk(k, t, v, ln, c);
+    Tok tk;
+    tk.kind = k;
+    tk.text = t;
+    tk.val = v;
+    tk.line = ln;
+    tk.col = c;
     tk.pos = p;
     tk.endpos = e;
     toks_.push_back(tk);
@@ -227,14 +216,4 @@ std::vector<Tok> Lexer::run() {
     emit(TokEnd, "", "", line_, 0, pos_, pos_);
     return toks_;
 }
-
-std::string pyJoin(const std::vector<std::string>& parts, const std::string& sep) {
-    std::string out;
-    for (size_t k = 0; k < parts.size(); k++) {
-        if (k) out += sep;
-        out += parts[k];
-    }
-    return out;
-}
-
 }

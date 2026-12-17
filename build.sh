@@ -2,35 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CXX_BIN="${CXX:-}"
+CXX_BIN="${CXX:-$(command -v g++ || command -v clang++ || true)}"
 if [ -z "$CXX_BIN" ]; then
-  if command -v g++ >/dev/null 2>&1; then
-    CXX_BIN=g++
-  elif command -v clang++ >/dev/null 2>&1; then
-    CXX_BIN=clang++
-  else
-    echo "Cần g++ hoặc clang++ để build" >&2
-    exit 1
-  fi
+  echo "Không tìm thấy trình biên dịch. Cài g++ hoặc clang++ rồi chạy lại." >&2
+  exit 1
+fi
+if ! printf '#include <bzlib.h>\n#include <zlib.h>\nint main(){return 0;}\n' | "$CXX_BIN" -x c++ - -lbz2 -lz -o /dev/null; then
+  echo "Thiếu thư viện bzip2/zlib. Cài libbz2-dev và zlib1g-dev (Ubuntu/Debian) hoặc bzip2 zlib (Arch) rồi chạy lại." >&2
+  exit 1
 fi
 
-PREFIX="${PREFIX:-/usr/local}"
-if [ ! -w "$PREFIX/bin" ] 2>/dev/null && [ "$(id -u)" != "0" ]; then
-  PREFIX="$HOME/.local/bin"
-  BINDIR="$PREFIX"
-else
-  BINDIR="$PREFIX/bin"
-fi
-
-mkdir -p build
-OBJS=()
-for src in $(find . -mindepth 2 -name '*.cpp' -not -path './.git/*' | sort); do
-  obj="build/${src#./}.o"
-  mkdir -p "$(dirname "$obj")"
-  "$CXX_BIN" -std=c++17 -O2 -Wall -I. -c "$src" -o "$obj"
-  OBJS+=("$obj")
-done
-"$CXX_BIN" -std=c++17 -O2 -o umeomeo "${OBJS[@]}" -lbz2 -lz
-install -d "$BINDIR"
-install -m 755 umeomeo "$BINDIR/umeomeo"
-echo "Đã cài umeomeo → $BINDIR/umeomeo"
+make -j"${JOBS:-$(nproc 2>/dev/null || echo 2)}" CXX="$CXX_BIN"
+echo "Đã build xong: $(pwd)/umeomeo"

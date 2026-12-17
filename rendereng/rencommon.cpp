@@ -1,4 +1,5 @@
 #include "rencommon.hpp"
+#include "../evalmini/lambdadecode.hpp"
 
 namespace unmeo {
 
@@ -11,11 +12,14 @@ bool startsWith(const std::string& s, const char* pre) {
     return s.compare(0, n, pre) == 0;
 }
 
+bool startsWithStr(const std::string& s, const std::string& pre) {
+    return startsWith(s, pre.c_str());
+}
+
 bool isCjkText(const std::string& s) {
     size_t k = 0;
     while (k < s.size()) {
-        long long cp = utfDecodeAt(s, k);
-        if (cp > 0x2E7F) return true;
+        if (utfDecodeAt(s, k) > 0x2E7F) return true;
         unsigned char c = (unsigned char)s[k];
         k += (c < 0x80) ? 1 : ((c & 0xe0) == 0xc0) ? 2 : ((c & 0xf0) == 0xe0) ? 3 : 4;
     }
@@ -24,8 +28,7 @@ bool isCjkText(const std::string& s) {
 
 std::string renName(const std::string& nm, const AliasState& al) {
     auto it = al.materialized.find(nm);
-    if (it != al.materialized.end()) return it->second;
-    return nm;
+    return it != al.materialized.end() ? it->second : nm;
 }
 
 bool isSkipOp(const std::string& op) {
@@ -39,12 +42,7 @@ bool isSkipOp(const std::string& op) {
         "CLEANUP_THROW", "INSTRUMENTED_RETURN_VALUE", "GET_YIELD_FROM_ITER",
         "END_SEND", "INTRINSIC_1_STAR",
     };
-    for (const char* q : lst) if (op == q) return true;
-    return false;
-}
-
-bool isCodeConst(const Ins& x) {
-    return x.op == "LOAD_CONST" && x.constval.isCode();
+    return opInList(op, lst, (int)(sizeof(lst) / sizeof(lst[0])));
 }
 
 int offsetIndex(const std::unordered_map<long long, int>& tg, long long off) {
@@ -52,28 +50,66 @@ int offsetIndex(const std::unordered_map<long long, int>& tg, long long off) {
     return it == tg.end() ? -1 : it->second;
 }
 
+std::string padIndent(int ind) {
+    return std::string((size_t)(ind > 0 ? ind : 0) * 4, ' ');
 }
 
-namespace unmeo {
+bool opInList(const std::string& op, const char* const* lst, int cnt) {
+    for (int k = 0; k < cnt; k++) if (op == lst[k]) return true;
+    return false;
+}
+
+void splitCommaTrim(const std::string& ar, std::vector<std::string>& out) {
+    size_t p = 0;
+    while (p <= ar.size()) {
+        size_t c = ar.find(',', p);
+        std::string piece = c == std::string::npos ? ar.substr(p) : ar.substr(p, c - p);
+        size_t a = piece.find_first_not_of(' ');
+        size_t b = piece.find_last_not_of(' ');
+        if (a != std::string::npos) out.push_back(piece.substr(a, b - a + 1));
+        if (c == std::string::npos) break;
+        p = c + 1;
+    }
+}
+
+std::vector<std::string> splitLinesOf(const std::string& txt) {
+    std::vector<std::string> out;
+    size_t p = 0;
+    while (p <= txt.size()) {
+        size_t c = txt.find('\n', p);
+        out.push_back(c == std::string::npos ? txt.substr(p) : txt.substr(p, c - p));
+        if (c == std::string::npos) break;
+        p = c + 1;
+    }
+    return out;
+}
 
 std::string joinNames(const std::vector<std::string>& v) {
+    return joinLinesOf(v, ", ");
+}
+
+std::string joinLinesOf(const std::vector<std::string>& v, const std::string& sep) {
     std::string s;
     for (size_t k = 0; k < v.size(); k++) {
-        if (k) s += ", ";
+        if (k) s += sep;
         s += v[k];
     }
     return s;
 }
 
-std::string replaceAll(std::string s, const std::string& a, const std::string& b) {
-    size_t p = 0;
-    while ((p = s.find(a, p)) != std::string::npos) {
-        s.replace(p, a.size(), b);
-        p += b.size();
-    }
-    return s;
+bool isJunkNameText(const std::string& s) {
+    return !s.empty() && isCjkText(s);
 }
 
+Value lambdaValueOf(const std::shared_ptr<PyCode>& c, const AliasState& al) {
+    Value v = decodeLambda(c, 0, const_cast<AliasState*>(&al));
+    if (!isJunkValue(v)) return v;
+    EvalEnv env;
+    env.aliases = const_cast<AliasState*>(&al);
+    for (auto& kv : al.globalValues) env.global()[kv.first] = kv.second;
+    EvalResult r = evalStatic(c, {}, env);
+    return r.ok ? r.val : makeJunk();
+}
 
 std::vector<std::string> parseTupleRepr(const std::string& txt) {
     std::vector<std::string> out;
@@ -86,21 +122,14 @@ std::vector<std::string> parseTupleRepr(const std::string& txt) {
         size_t a = piece.find_first_not_of(' ');
         if (a != std::string::npos) {
             piece = piece.substr(a);
-            if (piece.size() >= 2 && (piece.front() == '\'' || piece.front() == '"') && piece.back() == piece.front()) piece = piece.substr(1, piece.size() - 2);
+            if (piece.size() >= 2 && (piece.front() == '\'' || piece.front() == '"') && piece.back() == piece.front())
+                piece = piece.substr(1, piece.size() - 2);
             out.push_back(piece);
         }
         if (q == std::string::npos) break;
         p = q + 1;
     }
     return out;
-}
-
-}
-
-namespace unmeo {
-
-bool startsWithStr(const std::string& s, const std::string& pre) {
-    return startsWith(s, pre.c_str());
 }
 
 }
